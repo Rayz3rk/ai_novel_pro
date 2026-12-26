@@ -1,6 +1,6 @@
 # M1 接口契约
 
-共享类型见 `packages/contracts/src/index.ts`。JSON 成功响应使用以下外层字段，错误为 `{ error: { code, message, currentVersion? } }`。SQLite 文件通过 `NOVEL_DATA_DIR` 覆盖，默认项目根目录 `data/`，默认 API 端口 4318。本机监听 127.0.0.1。时间为 ISO 字符串。
+共享类型见 `packages/contracts/src/index.ts`。JSON 成功响应使用以下外层字段，错误为 `{ error: { code, message, currentVersion? } }`。SQLite 文件通过 `NOVEL_DATA_DIR` 覆盖，默认项目根目录 `data/`，默认 API 端口 4318。本机监听 127.0.0.1。时间为 ISO 字符串。非 GET/HEAD 请求须带 `Content-Type: application/json`，并须来自本机同源页面（校验 Host 与 Origin，失败返回 403 `LOCAL_REQUEST_REQUIRED`）。
 
 | 方法与路径 | 请求 | 响应 |
 | --- | --- | --- |

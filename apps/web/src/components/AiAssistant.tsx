@@ -47,6 +47,7 @@ export function AiAssistant({ chapter, dirty, selection, onFlush, onApply, onSet
   const [candidate, setCandidate] = useState('');
   const edited = useRef(false);
   const selectedIdRef = useRef<string | null>(null);
+  const selectedRef = useRef<AiJob | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -75,8 +76,13 @@ export function AiAssistant({ chapter, dirty, selection, onFlush, onApply, onSet
   }, [kind, creative]);
   const mounted = useRef(true);
   const firstLoad = useRef(true);
-  const updateSelected = useCallback((job: AiJob) => {
+  const updateSelected = useCallback((incoming: AiJob) => {
     if (!mounted.current) return;
+    const previous = selectedRef.current;
+    // A slower refresh response may carry an older streaming snapshot; never drop text already received via deltas.
+    const job = previous && previous.id === incoming.id && running(incoming) && previous.output.length > incoming.output.length && previous.output.startsWith(incoming.output)
+      ? { ...incoming, output: previous.output } : incoming;
+    selectedRef.current = job;
     if(selectedIdRef.current!==job.id){
       selectedIdRef.current=job.id;edited.current=false;setCandidate(job.candidateText??job.output);
       if(!job.appliedVersion)void get<string>(`shujian:candidate:${job.id}`).then((cached)=>{if(mounted.current&&selectedIdRef.current===job.id&&!edited.current&&typeof cached==='string'){edited.current=true;setCandidate(cached);}}).catch(()=>setError('候选编辑的本机副本暂时不可用，请导出需要保留的修改。'));
@@ -121,9 +127,24 @@ export function AiAssistant({ chapter, dirty, selection, onFlush, onApply, onSet
         else void refresh();
       } catch { void refresh(); }
     };
+    const receiveDelta = (event: MessageEvent<string>) => {
+      if (!live) return;
+      try {
+        const parsed = JSON.parse(event.data) as { delta?: unknown; updatedAt?: unknown };
+        if (typeof parsed.delta !== 'string' || !parsed.delta) return;
+        const updatedAt = typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined;
+        const append = (job: AiJob): AiJob => job.id === jobId ? { ...job, output: job.output + parsed.delta, ...(updatedAt ? { updatedAt } : {}) } : job;
+        setJobs((old) => old.map(append));
+        const current = selectedRef.current;
+        if (current?.id === jobId) { const next = append(current); selectedRef.current = next; setSelected(next); }
+        if (selectedIdRef.current === jobId && !edited.current) setCandidate((old) => old + parsed.delta);
+      } catch { void refresh(); }
+    };
     source.addEventListener('job', receive);
+    source.addEventListener('delta', receiveDelta);
     source.onmessage = receive;
-    const timer = window.setInterval(() => { void refresh(); }, 1800);
+    // Poll only while the event stream is unavailable; EventSource reconnects on its own.
+    const timer = window.setInterval(() => { if (source.readyState !== EventSource.OPEN) void refresh(); }, 5000);
     void refresh();
     return () => { live = false; source.close(); window.clearInterval(timer); };
   }, [jobId, updateSelected]);

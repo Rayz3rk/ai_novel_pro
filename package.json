@@ -12,18 +12,15 @@
     "build": "pnpm --filter @shujian/web build && pnpm --filter @shujian/server build",
     "start": "pnpm --filter @shujian/server start",
     "typecheck": "pnpm -r typecheck",
-    "test": "vitest run",
     "import:legacy": "pnpm --filter @shujian/server exec tsx ../../scripts/import-legacy.ts",
     "db:migrate": "pnpm --filter @shujian/server exec tsx ../../scripts/migrate-storage.ts",
-    "check": "pnpm typecheck && pnpm test && pnpm build",
-    "release": "node scripts/build-release.mjs",
-    "eval:creative": "pnpm --filter @shujian/server exec tsx ../../scripts/evaluate-creative.ts",
-    "compare:creative": "pnpm --filter @shujian/server exec tsx ../../scripts/compare-creative-samples.ts"
+    "check": "pnpm typecheck && pnpm build && pnpm smoke",
+    "smoke": "node scripts/smoke.mjs",
+    "release": "node scripts/build-release.mjs"
   },
   "devDependencies": {
     "@types/node": "24.12.2",
     "fflate": "0.8.3",
-    "typescript": "5.9.3",
-    "vitest": "5.0.5"
+    "typescript": "5.9.3"
   }
 }

@@ -33,7 +33,7 @@ try {
         || resolve(dirname(path), await readlink(path)).toLowerCase() !== target.toLowerCase()) throw error;
     }
   }
-  const privateDir = resolve(root, '../novel-private');
+  const privateDir = resolve(root, process.env.NOVEL_PRIVATE_DIR ?? '../novel-private');
   const stateFile = resolve(root, '.portable-profile.json');
   let previous;
   try { previous = JSON.parse(await readFile(stateFile, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw new Error('运行配置记录无法读取，请先保留作品，再检查软件目录。'); }
@@ -41,7 +41,7 @@ try {
   try { configurationExists = (await lstat(resolve(privateDir, 'database.json'))).isFile(); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (previous?.privateDir && previous.privateDir.toLowerCase() !== privateDir.toLowerCase() && !configurationExists
     && !process.env.NOVEL_DATABASE_FILE && !process.env.NOVEL_DATABASE_URL) {
-    throw new Error(`软件移到了不同的父目录。请把原来的 novel-private 一起移到新目录旁，或设置外置配置路径后再启动。原配置目录：${previous.privateDir}。未创建新的空白工作区。`);
+    throw new Error(`软件移到了不同的父目录。请把原来的 novel-private 一起移到新目录旁，或设置 NOVEL_PRIVATE_DIR 后再启动。原配置目录：${previous.privateDir}。未创建新的空白工作区。`);
   }
   await mkdir(privateDir, { recursive: true, mode: 0o700 });
   try {

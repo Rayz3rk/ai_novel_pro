@@ -24,7 +24,7 @@ async function command(args) {
   });
 }
 if (!process.argv.includes('--skip-build')) await command(['build']);
-const workParent = join(root, 'test-results/release-build'); await mkdir(workParent, { recursive: true });
+const workParent = join(root, 'artifacts/.staging'); await mkdir(workParent, { recursive: true });
 const work = await mkdtemp(join(workParent, 'build-')); const stage = join(work, `shujian-${version}-windows-x64`);
 await mkdir(dirname(join(stage, 'apps/server')), { recursive: true });
 // pnpm 11 legacy deploy changes this generated source-workspace state even though deployment is isolated.
@@ -56,7 +56,6 @@ const slash = (path) => path.split(sep).join('/');
 function safeRelative(base, target) { const path = relative(base, target); if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) throw new Error('发布包出现外部依赖链接，已停止构建。'); return slash(path); }
 async function walk(path, base, output, collectLinks) {
   const status = await lstat(path); const name = slash(relative(base, path));
-  if (!collectLinks && ['scripts/audit-personal-atlas-upgrade.mjs', 'tests/live-provider-check.ts'].includes(name)) return;
   if (status.isSymbolicLink()) {
     if (!collectLinks) throw new Error(`源码清单不应包含链接：${name}`);
     let target = resolve(dirname(path), await readlink(path));
@@ -119,14 +118,14 @@ function archive(entries, prefix) {
 }
 const runtimeZip = archive(files, `shujian-${version}-windows-x64`);
 const sourceFiles = new Map();
-for (const path of ['apps/server/src', 'apps/server/package.json', 'apps/server/tsconfig.json', 'apps/server/tsup.config.ts', 'apps/web/src', 'apps/web/index.html', 'apps/web/package.json', 'apps/web/tsconfig.json', 'apps/web/vite.config.ts', 'packages/contracts', 'scripts', 'tests', 'config-examples', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'vitest.config.ts', '.node-version', '.gitignore', 'start.bat', 'start-dev.bat', 'migrate.bat', 'README.md', 'CHANGELOG.md']) {
+for (const path of ['apps/server/src', 'apps/server/package.json', 'apps/server/tsconfig.json', 'apps/server/tsup.config.ts', 'apps/web/src', 'apps/web/index.html', 'apps/web/package.json', 'apps/web/tsconfig.json', 'apps/web/vite.config.ts', 'packages/contracts', 'scripts', 'config-examples', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json', '.node-version', '.gitignore', 'start.bat', 'start-dev.bat', 'migrate.bat', 'README.md', 'CHANGELOG.md']) {
   // Contract workspace dependencies are never vendored into the source archive.
   if (path === 'packages/contracts') {
     for (const child of ['src', 'package.json', 'tsconfig.json']) await walk(join(root, path, child), root, sourceFiles, false);
   } else await walk(join(root, path), root, sourceFiles, false);
 }
-for (const file of ['PROJECT_PLAN.md', 'IMPLEMENTATION.md', 'M1_API.md', 'M2_M3_API.md', 'STORAGE.md', 'PORTABLE_GUIDE.md', 'ACCEPTANCE.md', 'RELEASE_AUDIT.md', 'RELEASE_AUDIT-1.1.md', 'CREATIVE_GUIDE.md', 'QUALITY_COMPARISON.md', 'SETTING_GUIDE.md', 'SETTING_WORKBENCH_DESIGN.md', 'ATLAS_API.md', 'RELEASE_AUDIT-1.2.md', 'REFERENCES.md']) await walk(join(root, 'docs', file), root, sourceFiles, false);
-sourceFiles.set('README.md', Buffer.from(`# 书间 ${version} · 源码交付\n\n作者掌舵的本机中文小说工作台，包含完整前后端源码、测试、锁定依赖与发布构建脚本。\n\n## 运行\n\n需要 Node.js 24 与 pnpm 11。Windows 可双击 start.bat；其它开发方式为 pnpm install、pnpm dev。生产构建使用 pnpm check，Windows 便携包使用 pnpm release。\n\n默认 SQLite；PostgreSQL 与模型配置保存在项目目录旁的 novel-private。此源码包不包含任何个人数据库、真实密钥、运行缓存或研究项目源码。\n\n## 文档\n\n- [整体规划](docs/PROJECT_PLAN.md)\n- [实现说明](docs/IMPLEMENTATION.md)\n- [数据库与迁移](docs/STORAGE.md)\n- [Windows 发布包使用说明](docs/PORTABLE_GUIDE.md)\n- [API 契约](docs/M1_API.md)与[AI / 故事资料 API](docs/M2_M3_API.md)\n- [创作技能指南](docs/CREATIVE_GUIDE.md)\n- [设定图谱指南](docs/SETTING_GUIDE.md)\n- [离线评测](docs/QUALITY_COMPARISON.md)\n- [更新记录](CHANGELOG.md)\n\n独立的 Windows x64 发布包已包含运行环境与生产依赖，普通使用者无需安装开发工具。\n`));
+for (const file of ['PROJECT_PLAN.md', 'IMPLEMENTATION.md', 'M1_API.md', 'M2_M3_API.md', 'STORAGE.md', 'PORTABLE_GUIDE.md', 'CREATIVE_GUIDE.md', 'SETTING_GUIDE.md', 'SETTING_WORKBENCH_DESIGN.md', 'ATLAS_API.md', 'REFERENCES.md']) await walk(join(root, 'docs', file), root, sourceFiles, false);
+sourceFiles.set('README.md', Buffer.from(`# 书间 ${version} · 源码交付\n\n作者掌舵的本机中文小说工作台，包含完整前后端源码、锁定依赖与发布构建脚本。\n\n## 运行\n\n需要 Node.js 24 与 pnpm 11。Windows 可双击 start.bat；其它开发方式为 pnpm install、pnpm dev。生产构建使用 pnpm check，Windows 便携包使用 pnpm release。\n\n默认 SQLite；PostgreSQL 与模型配置保存在项目目录旁的 novel-private。此源码包不包含任何个人数据库、真实密钥、运行缓存或研究项目源码。\n\n## 文档\n\n- [整体规划](docs/PROJECT_PLAN.md)\n- [实现说明](docs/IMPLEMENTATION.md)\n- [数据库与迁移](docs/STORAGE.md)\n- [Windows 发布包使用说明](docs/PORTABLE_GUIDE.md)\n- [API 契约](docs/M1_API.md)与[AI / 故事资料 API](docs/M2_M3_API.md)\n- [创作技能指南](docs/CREATIVE_GUIDE.md)\n- [设定图谱指南](docs/SETTING_GUIDE.md)\n- [更新记录](CHANGELOG.md)\n\n独立的 Windows x64 发布包已包含运行环境与生产依赖，普通使用者无需安装开发工具。\n`));
 const sourceZipPath = join(artifacts, `shujian-${version}-source.zip`);
 const sourceZip = archive(sourceFiles, `shujian-${version}-source`);
 const sums = `${checksum(runtimeZip)}  ${archivePath.split(sep).at(-1)}\n${checksum(sourceZip)}  ${sourceZipPath.split(sep).at(-1)}\n`;

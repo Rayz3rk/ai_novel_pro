@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { dirname, isAbsolute, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { AppError } from './errors.js';
 import type { StorageInfo } from '@shujian/contracts';
 export type { StorageInfo } from '@shujian/contracts';
@@ -14,8 +14,18 @@ export interface PostgresConfig {
 export type StorageConfig = { driver: 'sqlite'; filename: string } | { driver: 'postgresql'; postgres: PostgresConfig };
 
 function invalid(): never { throw new AppError(500, 'STORAGE_CONFIG', '数据库配置不正确，请检查项目外的 database.json；连接密码不会显示在日志中。'); }
+function canonical(path: string): string {
+  let resolved = resolve(path);
+  try { resolved = realpathSync(resolved); }
+  catch { try { resolved = join(realpathSync(dirname(resolved)), basename(resolved)); } catch { /* Missing parent: compare the lexical path. */ } }
+  resolved = resolved.replace(/^\\\\\?\\/, '');
+  return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved;
+}
+export function privateDirectory(root: string): string {
+  return resolve(root, process.env.NOVEL_PRIVATE_DIR ?? '../novel-private');
+}
 function privatePath(file: string, root: string): void {
-  const path = resolve(file).toLowerCase(); const boundary = resolve(root).toLowerCase();
+  const path = canonical(file); const boundary = canonical(root);
   if (path === boundary || path.startsWith(boundary + sep)) throw new AppError(500, 'STORAGE_LOCATION', '数据库连接配置必须放在项目目录之外。');
 }
 export function parsePostgresConfig(value: unknown): PostgresConfig {
@@ -33,7 +43,7 @@ export function parsePostgresConfig(value: unknown): PostgresConfig {
   return { url: row.url, createDatabase: row.createDatabase !== false, maintenanceDatabase: maintenance, statementTimeoutMs: timeout };
 }
 
-export function loadStorageConfig(root: string, dataDir: string, configFile = process.env.NOVEL_DATABASE_FILE ?? resolve(root, '../novel-private/database.json')): { config: StorageConfig; configFile: string } {
+export function loadStorageConfig(root: string, dataDir: string, configFile = process.env.NOVEL_DATABASE_FILE ?? resolve(privateDirectory(root), 'database.json')): { config: StorageConfig; configFile: string } {
   privatePath(configFile, root);
   if (process.env.NOVEL_DATABASE_URL) return { config: { driver: 'postgresql', postgres: parsePostgresConfig({ url: process.env.NOVEL_DATABASE_URL }) }, configFile };
   if (!existsSync(configFile)) return { config: { driver: 'sqlite', filename: resolve(dataDir, 'workspace.sqlite') }, configFile };

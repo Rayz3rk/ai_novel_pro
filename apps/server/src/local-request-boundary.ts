@@ -17,6 +17,11 @@ function authority(value: unknown): URL {
 /** Stop rebinding/cross-site browser requests before they can read or mutate local state. */
 export function assertLocalRequest(request: FastifyRequest): void {
   const host = authority(request.headers.host);
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+    // Cross-site "simple" requests can omit Origin and Fetch-Metadata; requiring a JSON media type forces a CORS preflight.
+    const contentType = request.headers['content-type'];
+    if (typeof contentType !== 'string' || !/^application\/json(?:\s*;|$)/i.test(contentType)) return rejected();
+  }
   const path = request.url.split('?')[0] ?? '/';
   const publicNavigation = ['GET', 'HEAD'].includes(request.method) && path !== '/api' && !path.startsWith('/api/')
     && request.headers['sec-fetch-mode'] === 'navigate' && request.headers['sec-fetch-dest'] === 'document';

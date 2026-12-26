@@ -16,7 +16,7 @@
 
 `ModelSettings` 包含基础地址、模型、流式/温度/额度、上下文窗口、单价和预算，以及 `tokenParameter`、`sendTemperature`、`includeStreamUsage` 兼容选项。当前协议为 OpenAI Chat Completions，多平台通过独立连接使用该协议。
 
-默认本机文件为项目父目录 `novel-private/connections.json`，`connections` 数组中的每项有唯一英文/数字/短横线 id。`activeConnection` 指定当前项。文件内容改变后自动导入，未变化时不覆盖界面修改。凭据单独存放在同一私有目录的 `credentials`，均排除于作品备份。
+默认本机文件为项目父目录 `novel-private/connections.json`（可用 `NOVEL_PRIVATE_DIR` 或 `NOVEL_CONNECTIONS_FILE` 覆盖），`connections` 数组中的每项有唯一英文/数字/短横线 id。`activeConnection` 指定当前项。文件内容改变后自动导入，未变化时不覆盖界面修改；文件损坏时保留上次成功导入的设置，并在“模型连接”界面提示。凭据单独存放在同一私有目录的 `credentials`，均排除于作品备份。
 
 ## 任务
 

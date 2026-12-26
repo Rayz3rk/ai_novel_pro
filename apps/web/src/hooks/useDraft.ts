@@ -23,6 +23,7 @@ export function useDraft(initial: Chapter, onSaved: (chapter: Chapter) => void) 
   const composing = useRef(false);
   const blocked = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const recoveryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pump = useRef<Promise<Chapter> | null>(null);
   const mounted = useRef(true);
   const sessionId = useRef<string | null>(null);
@@ -30,6 +31,11 @@ export function useDraft(initial: Chapter, onSaved: (chapter: Chapter) => void) 
   const recovery = recoveries.find((entry) => entry.sessionId === selectedRecovery) ?? recoveries[0] ?? null;
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
+  const persistRecovery = useCallback(() => {
+    if (!dirty.current) return;
+    const snapshot = current.current;
+    void storeRecovery({ chapterId: initial.id, sessionId: sessionId.current!, revision: sequence.current, baseVersion: version.current, title: snapshot.title, outline: snapshot.outline, document: snapshot.document, updatedAt: new Date().toISOString() }).catch(() => { if (mounted.current) setRecoveryWarning(true); });
+  }, [initial.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -41,8 +47,14 @@ export function useDraft(initial: Chapter, onSaved: (chapter: Chapter) => void) 
       if (dirty.current) { event.preventDefault(); }
     };
     window.addEventListener('beforeunload', warn);
-    return () => { cancelled = true; mounted.current = false; if (timer.current) clearTimeout(timer.current); window.removeEventListener('beforeunload', warn); };
-  }, [initial.id]);
+    return () => {
+      cancelled = true;
+      if (recoveryTimer.current) { clearTimeout(recoveryTimer.current); recoveryTimer.current = undefined; persistRecovery(); }
+      mounted.current = false;
+      if (timer.current) clearTimeout(timer.current);
+      window.removeEventListener('beforeunload', warn);
+    };
+  }, [initial.id, persistRecovery]);
 
   const flush = useCallback((): Promise<Chapter> => {
     if (timer.current) clearTimeout(timer.current);
@@ -50,6 +62,7 @@ export function useDraft(initial: Chapter, onSaved: (chapter: Chapter) => void) 
     if (blocked.current) return Promise.reject(new Error('服务器中已有更新版本。本机稿已保留，请先处理版本冲突。'));
     if (composing.current) return Promise.reject(new Error('请完成当前输入后再切换。'));
     if (!dirty.current) return Promise.resolve(current.current);
+    if (recoveryTimer.current) { clearTimeout(recoveryTimer.current); recoveryTimer.current = undefined; persistRecovery(); }
     const execute = async () => {
       try {
         while (dirty.current) {
@@ -67,7 +80,7 @@ export function useDraft(initial: Chapter, onSaved: (chapter: Chapter) => void) 
           if (unchanged) {
             await clearRecovery(snapshot.id, sessionId.current!, sentSequence).catch(() => { if (mounted.current) setRecoveryWarning(true); });
           } else {
-            void storeRecovery({ chapterId: snapshot.id, sessionId: sessionId.current!, revision: sequence.current, baseVersion: chapter.version, title: current.current.title, outline: current.current.outline, document: current.current.document, updatedAt: new Date().toISOString() }).catch(() => { if (mounted.current) setRecoveryWarning(true); });
+            persistRecovery();
           }
         }
         return current.current;
@@ -80,7 +93,7 @@ export function useDraft(initial: Chapter, onSaved: (chapter: Chapter) => void) 
     };
     pump.current = execute();
     return pump.current;
-  }, []);
+  }, [persistRecovery]);
 
   const schedule = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
@@ -93,9 +106,11 @@ export function useDraft(initial: Chapter, onSaved: (chapter: Chapter) => void) 
     current.current = { ...current.current, ...change };
     setDraft(current.current);
     setStatus(blocked.current ? 'conflict' : 'unsaved');
-    void storeRecovery({ chapterId: initial.id, sessionId: sessionId.current!, revision: sequence.current, baseVersion: version.current, title: current.current.title, outline: current.current.outline, document: current.current.document, updatedAt: new Date().toISOString() }).catch(() => { if (mounted.current) setRecoveryWarning(true); });
+    if (recoveryTimer.current) clearTimeout(recoveryTimer.current);
+    // Coalesce recovery writes while typing; flush() and unmount persist the latest snapshot immediately.
+    recoveryTimer.current = setTimeout(() => { recoveryTimer.current = undefined; persistRecovery(); }, 400);
     schedule();
-  }, [initial.id, schedule]);
+  }, [initial.id, persistRecovery, schedule]);
 
   const setComposing = useCallback((active: boolean) => {
     composing.current = active;
@@ -104,6 +119,7 @@ export function useDraft(initial: Chapter, onSaved: (chapter: Chapter) => void) 
   }, [schedule]);
 
   const replace = useCallback((next: Chapter) => {
+    if (recoveryTimer.current) { clearTimeout(recoveryTimer.current); recoveryTimer.current = undefined; }
     current.current = next;
     version.current = next.version;
     dirty.current = false;

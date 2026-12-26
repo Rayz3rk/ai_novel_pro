@@ -11,6 +11,7 @@ export function ModelSettings({ onClose }: { onClose: () => void }) {
   const [clearKey, setClearKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [configWarning, setConfigWarning] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [connections,setConnections]=useState<Settings[]>([]);
@@ -23,8 +24,8 @@ export function ModelSettings({ onClose }: { onClose: () => void }) {
     ollama:{name:'本机 Ollama',baseUrl:'http://127.0.0.1:11434/v1',tokenParameter:'max_tokens',sendTemperature:true},
     lmstudio:{name:'本机 LM Studio',baseUrl:'http://127.0.0.1:1234/v1',tokenParameter:'max_tokens',sendTemperature:true},
   };
-  const reloadConnections=async()=>{const result=await collaborationApi.connections();setConnections(result.connections);};
-  useEffect(() => { let live = true; void collaborationApi.model().then(({ settings: value }) => { if (live) setSettings(value); }).catch((failure) => { if (live) setError(errorMessage(failure)); }); return () => { live = false; }; }, []);
+  const reloadConnections=async()=>{const result=await collaborationApi.connections();setConnections(result.connections);setConfigWarning(result.configWarning??null);};
+  useEffect(() => { let live = true; void collaborationApi.model().then(({ settings: value, configWarning: warning }) => { if (live) { setSettings(value); setConfigWarning(warning??null); } }).catch((failure) => { if (live) setError(errorMessage(failure)); }); return () => { live = false; }; }, []);
   useEffect(()=>{void reloadConnections().catch((failure)=>setError(errorMessage(failure)));},[]);
   const update = <K extends keyof Settings>(field: K, value: Settings[K]) => { setSettings((old) => old ? { ...old, [field]: value } : old); setDirty(true); setNotice(null); };
   const save = async (test = false) => {
@@ -44,7 +45,7 @@ export function ModelSettings({ onClose }: { onClose: () => void }) {
   const priceField = (label: string, field: 'inputPricePerMillion' | 'outputPricePerMillion' | 'taskBudget' | 'dailyBudget') => <label>{label}<input type="number" min="0" step="any" placeholder="未知 / 不限制" value={settings?.[field] ?? ''} disabled={busy} onChange={(e) => update(field, e.target.value === '' ? null : Number(e.target.value))} /></label>;
   return <Dialog title="模型连接" subtitle="保存多个平台连接，选择当前使用的一个。每套连接的密钥和参数分别保存。" onClose={onClose} busy={busy} wide>
     <div className="model-form">
-      {error && <p className="notice error" role="alert">{error}</p>}{notice && <p className="notice success" role="status"><Check size={16} />{notice}</p>}
+      {error && <p className="notice error" role="alert">{error}</p>}{configWarning && <p className="notice warning" role="status">{configWarning} 当前继续使用上次成功导入的设置。</p>}{notice && <p className="notice success" role="status"><Check size={16} />{notice}</p>}
       {!settings ? <p className="panel-empty">{error ? '暂时无法读取模型设置，请重新打开重试。' : '正在读取连接设置……'}</p> : <>
         <div className="connection-picker"><label>当前连接<select aria-label="当前模型连接" value={creating?'new':settings.id} disabled={busy||dirty} onChange={(event)=>{setBusy(true);setError(null);void collaborationApi.activateConnection(event.target.value).then((result)=>{setSettings(result.settings);setKey('');setModels([]);setClearKey(false);setNotice('已切换连接，新任务将使用它；在途任务保留原连接。');}).catch((failure)=>setError(errorMessage(failure))).finally(()=>setBusy(false));}}>{connections.map((connection)=><option value={connection.id} key={connection.id}>{connection.name||connection.model||'默认连接'}</option>)}{creating&&<option value="new">新连接（尚未保存）</option>}</select></label><button className="button secondary compact" disabled={busy||dirty} onClick={()=>{setCreating(true);setSettings({...settings,id:'new',name:'新的平台连接',model:'',hasApiKey:false,inputPricePerMillion:null,outputPricePerMillion:null,taskBudget:null,dailyBudget:null});setKey('');setClearKey(false);setModels([]);setDirty(true);setNotice(null);}}><Plus size={14}/>新增连接</button></div>
         <div className="model-grid connection-presets"><label>连接名称<input aria-label="连接名称" value={settings.name??'默认连接'} maxLength={120} disabled={busy} onChange={(event)=>update('name',event.target.value)}/></label><label>平台预设<select aria-label="平台预设" value="" disabled={busy} onChange={(event)=>{const preset=presets[event.target.value];if(preset){setSettings({...settings,...preset,model:'',hasApiKey:settings.hasApiKey});setDirty(true);setModels([]);}}}><option value="">自定义 / 保留当前配置</option>{Object.entries(presets).map(([id,preset])=><option value={id} key={id}>{preset.name}</option>)}</select></label></div>

@@ -14,7 +14,7 @@ import * as validate from './validation.js';
 import { registerAiRoutes } from './ai/index.js';
 import { registerStoryRoutes } from './story/index.js';
 import { registerPlanningRoutes } from './planning.js';
-import { loadStorageConfig, selectStorageDriver, storageState, type StorageConfig } from './storage-config.js';
+import { loadStorageConfig, privateDirectory as resolvePrivateDirectory, selectStorageDriver, storageState, type StorageConfig } from './storage-config.js';
 import { assertLocalRequest } from './local-request-boundary.js';
 import { registerCreativeRoutes } from './creative/service.js';
 import { registerAtlasRoutes } from './atlas/index.js';
@@ -59,7 +59,7 @@ export function createApp(options: AppOptions = {}): FastifyInstance {
   const creative = registerCreativeRoutes(app, store);
   const atlas=registerAtlasRoutes(app,store,story,plans,creative);
   creative.beforeProfileSave=(bookId,profile)=>atlas.validateVoices(bookId,profile.voices.map(voice=>voice.id));
-  const privateDirectory=resolve(projectRoot,'../novel-private');
+  const privateDirectory=resolvePrivateDirectory(projectRoot);
   const credentialDirectory=options.credentialDir??process.env.NOVEL_CREDENTIAL_DIR??resolve(privateDirectory,'credentials');
   const connectionsFile=options.connectionsFile??process.env.NOVEL_CONNECTIONS_FILE??resolve(options.credentialDir||process.env.NOVEL_CREDENTIAL_DIR?credentialDirectory:privateDirectory,'connections.json');
   const ai = registerAiRoutes(app, store, { credentialDir:credentialDirectory, connectionsFile, workspaceDirectory: projectRoot });

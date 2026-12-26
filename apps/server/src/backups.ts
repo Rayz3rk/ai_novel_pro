@@ -8,10 +8,13 @@ import * as validate from './validation.js';
 
 const MAX_BYTES = 64 * 1024 * 1024;
 const fingerprint = (text: string) => createHash('sha256').update(text).digest('hex');
-interface Entry { summary: BackupSummary; backup: WorkspaceBackup }
+interface Entry { summary: BackupSummary; recordIds: string[] }
+interface ParsedBackup { summary: BackupSummary; backup: WorkspaceBackup; recordIds: string[] }
+interface CachedEntry { mtimeMs: number; size: number; entry: Entry }
 
 export class BackupManager {
   private readonly root: string;
+  private readonly metadata = new Map<string, CachedEntry>();
   constructor(readonly store: Store, dataDir: string) { this.root = resolve(dataDir, 'backups'); }
   private file(id: string): string {
     if (!/^(managed|before-delete|legacy-import-\d+)\/[\w.-]+\.json$/.test(id)) throw new AppError(400, 'BACKUP_ID', '备份标识不正确。');
@@ -21,27 +24,46 @@ export class BackupManager {
     if (lstatSync(file).isSymbolicLink() || !lstatSync(file).isFile() || !realpathSync(file).startsWith(boundary)) throw new AppError(400, 'BACKUP_PATH', '备份路径不正确。');
     return file;
   }
-  private read(id: string): Entry {
+  private parse(id: string, file: string, bytes: number): ParsedBackup {
+    const text = readFileSync(file, 'utf8');
+    const backup = validate.backup(JSON.parse(text));
+    const summary: BackupSummary = { id, createdAt: backup.exportedAt, bytes, fingerprint: fingerprint(text),
+      books: backup.books.map(entry => ({ title: entry.book.title, chapters: entry.chapters.length,
+        words: entry.chapters.reduce((sum, item) => sum + item.chapter.wordCount, 0), archived: entry.chapters.filter(item => item.chapter.archivedAt).length })) };
+    const recordIds = backup.books.flatMap(book => [book.book.id, ...book.chapters.flatMap(item => [item.chapter.id, ...item.revisions.map(revision => revision.id)])]);
+    return { summary, backup, recordIds };
+  }
+  private read(id: string): ParsedBackup {
     const file = this.file(id);
     const bytes = statSync(file).size;
     if (bytes > MAX_BYTES) throw new AppError(413, 'BACKUP_TOO_LARGE', '备份超过 64 MB。');
-    const text = readFileSync(file, 'utf8');
-    const backup = validate.backup(JSON.parse(text));
-    return { backup, summary: { id, createdAt: backup.exportedAt, bytes, fingerprint: fingerprint(text),
-      books: backup.books.map(entry => ({ title: entry.book.title, chapters: entry.chapters.length,
-        words: entry.chapters.reduce((sum, item) => sum + item.chapter.wordCount, 0), archived: entry.chapters.filter(item => item.chapter.archivedAt).length })) } };
+    return this.parse(id, file, bytes);
+  }
+  private entry(id: string): Entry {
+    const file = this.file(id);
+    const stat = statSync(file);
+    if (stat.size > MAX_BYTES) throw new AppError(413, 'BACKUP_TOO_LARGE', '备份超过 64 MB。');
+    const cached = this.metadata.get(id);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.entry;
+    const { summary, recordIds } = this.parse(id, file, stat.size);
+    const entry = { summary, recordIds };
+    this.metadata.set(id, { mtimeMs: stat.mtimeMs, size: stat.size, entry });
+    return entry;
   }
   private entries(): Entry[] {
     if (!existsSync(this.root)) return [];
     const entries: Entry[] = [];
+    const seen = new Set<string>();
     for (const folder of readdirSync(this.root, { withFileTypes: true })) {
       if (!folder.isDirectory() || !/^(managed|before-delete|legacy-import-\d+)$/.test(folder.name)) continue;
       for (const file of readdirSync(join(this.root, folder.name), { withFileTypes: true })) {
         if (!file.isFile() || !file.name.endsWith('.json')) continue;
-        try { entries.push(this.read(`${folder.name}/${file.name}`)); }
+        const id = `${folder.name}/${file.name}`;
+        try { entries.push(this.entry(id)); seen.add(id); }
         catch { /* Source snapshots, damaged and oversized files remain on disk; never auto-delete them. */ }
       }
     }
+    for (const id of this.metadata.keys()) if (!seen.has(id)) this.metadata.delete(id);
     return entries.sort((a, b) => b.summary.createdAt.localeCompare(a.summary.createdAt) || b.summary.id.localeCompare(a.summary.id));
   }
   private settingsFile(): string { return join(this.root, 'retention.json'); }
@@ -75,6 +97,7 @@ export class BackupManager {
   }
   preview(id: string): BackupSummary { return this.read(id).summary; }
   download(id: string): WorkspaceBackup { return this.read(id).backup; }
+  remove(id: string): void { unlinkSync(this.file(id)); this.metadata.delete(id); }
   restore(id: string, expected: string) {
     const entry = this.read(id);
     if (entry.summary.fingerprint !== expected) throw new AppError(409, 'BACKUP_CHANGED', '备份内容已变化，请重新预览。');
@@ -85,10 +108,7 @@ export class BackupManager {
     const days = this.retentionDays();
     const cutoff = Date.now() - days * 86_400_000;
     const newest = new Map<string, string>();
-    for (const entry of entries) for (const book of entry.backup.books) {
-      const records = [book.book.id, ...book.chapters.flatMap(item => [item.chapter.id, ...item.revisions.map(revision => revision.id)])];
-      for (const id of records) if (!newest.has(id)) newest.set(id, entry.summary.id);
-    }
+    for (const entry of entries) for (const id of entry.recordIds) if (!newest.has(id)) newest.set(id, entry.summary.id);
     const protectedIds = new Set(newest.values());
     if (entries[0]) protectedIds.add(entries[0].summary.id);
     const candidates = days === 0 ? [] : entries.filter(entry => Date.parse(entry.summary.createdAt) < cutoff && !protectedIds.has(entry.summary.id));
@@ -99,7 +119,7 @@ export class BackupManager {
   cleanup(expected: string): { deleted: number } {
     const preview = this.cleanupPreview();
     if (preview.fingerprint !== expected) throw new AppError(409, 'BACKUP_CHANGED', '清理列表已变化，请重新预览。');
-    for (const id of preview.ids) unlinkSync(this.file(id));
+    for (const id of preview.ids) { unlinkSync(this.file(id)); this.metadata.delete(id); }
     return { deleted: preview.ids.length };
   }
 }

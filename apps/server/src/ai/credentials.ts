@@ -1,7 +1,19 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
 import { AppError } from '../errors.js';
+
+function canonical(path: string): string {
+  let resolved = resolve(path);
+  try { resolved = realpathSync(resolved); }
+  catch { try { resolved = join(realpathSync(dirname(resolved)), basename(resolved)); } catch { /* Missing parent: compare the lexical path. */ } }
+  resolved = resolved.replace(/^\\\\\?\\/, '');
+  return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved;
+}
+function isInside(path: string, root: string): boolean {
+  const candidate = canonical(path); const boundary = canonical(root);
+  return candidate === boundary || candidate.startsWith(boundary + sep);
+}
 
 /** This file is deliberately outside the workspace database and all backup serializers. */
 export class Credentials {
@@ -9,10 +21,7 @@ export class Credentials {
   constructor(directory = join(homedir(), '.shujian', 'credentials'), workspaceDirectory?: string) {
     this.directory = resolve(directory);
     if (workspaceDirectory) {
-      const root = resolve(workspaceDirectory);
-      const candidate=process.platform==='win32'?this.directory.toLocaleLowerCase():this.directory;
-      const boundary=process.platform==='win32'?root.toLocaleLowerCase():root;
-      if (candidate === boundary || candidate.startsWith(boundary + sep)) throw new AppError(400, 'CREDENTIAL_LOCATION', '模型凭据目录必须放在作品目录之外。');
+      if (isInside(this.directory, resolve(workspaceDirectory))) throw new AppError(400, 'CREDENTIAL_LOCATION', '模型凭据目录必须放在作品目录之外。');
     }
   }
   private path(id: string): string {

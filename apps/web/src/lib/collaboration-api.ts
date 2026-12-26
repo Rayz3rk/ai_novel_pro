@@ -3,8 +3,8 @@ import { request } from './api';
 
 export interface EvidenceParagraph { paragraphId: string; text: string; hash: string }
 export const collaborationApi = {
-  model: () => request<{ settings: ModelSettings }>('/model'),
-  connections: () => request<{ connections: ModelSettings[]; activeId: string }>('/models'),
+  model: () => request<{ settings: ModelSettings; configWarning?: string | null }>('/model'),
+  connections: () => request<{ connections: ModelSettings[]; activeId: string; configWarning?: string | null }>('/models'),
   addConnection: (input: UpdateModelSettings) => request<{settings:ModelSettings}>('/models',input,'POST'),
   activateConnection: (id:string) => request<{settings:ModelSettings}>(`/models/${id}/activate`,{},'POST'),
   modelCatalog: (id:string) => request<{models:string[]}>(`/models/${id}/catalog`),

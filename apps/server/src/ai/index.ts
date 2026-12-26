@@ -4,6 +4,7 @@ import { AiContext } from './context.js';
 import { AiBudget, price } from './budget.js';
 import { AiBackupService } from './backup.js';
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
@@ -22,7 +23,6 @@ import { replaceSelection, verifySelection } from './document.js';
 import { complete, type Message } from './provider.js';
 import { readConnectionsFile } from './config-file.js';
 import { type BillingJob } from './budget-ledger.js';
-import { creativeHash } from '../creative/definitions.js';
 
 interface JobRow { id: string; request_id: string; book_id: string; chapter_id: string; status: string; job: string; input: string; settings: string | null; reserved_cost: number | null }
 export interface AiCall { id: string; jobId: string | null; billingSourceId?: string; attempt: number; model: string; status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'; inputTokens: number | null; outputTokens: number | null; estimatedCost: number | null; reservedCost?: number | null; error: string | null; output?:string; createdAt: string; updatedAt: string; requestMessages?: PromptMessage[]; promptHash?: string }
@@ -55,6 +55,8 @@ export class AiService {
   private readonly listeners = new Map<string, Set<ServerResponse>>();
   private closed = false;
   private importing = false;
+  private configStamp: { mtimeMs: number; size: number } | null = null;
+  private configWarning: string | null = null;
   private readonly connectionsFile?:string;
 
   constructor(private readonly store: Store, options: AiOptions = {}) {
@@ -63,7 +65,7 @@ export class AiService {
     this.backups = new AiBackupService(store, id => this.calls(id), job => this.write(job), call => this.writeCall(call));
     this.credentials = new Credentials(options.credentialDir, options.workspaceDirectory);
     this.runner = new AiRunner({ store, credentials: this.credentials, controllers: this.controllers, hooks: this.hooks,
-      get: id => this.get(id), write: job => this.write(job), writeCall: call => this.writeCall(call), calls: id => this.calls(id),
+      get: id => this.get(id), write: job => this.write(job), progress: (job, delta) => this.writeDelta(job, delta), writeCall: call => this.writeCall(call), calls: id => this.calls(id),
       checkRetryBudget: (settings, job, messages) => this.checkRetryBudget(settings, job, messages), isClosed: () => this.closed });
     this.connectionsFile=options.connectionsFile;
     this.store.db.exec(`
@@ -103,16 +105,35 @@ export class AiService {
   }
   private reloadFile():void {
     if(this.importing||!this.connectionsFile)return;
-    const config=readConnectionsFile(this.connectionsFile,defaults);if(!config)return;
+    let stamp:{mtimeMs:number;size:number};
+    try{const stat=statSync(this.connectionsFile);stamp={mtimeMs:stat.mtimeMs,size:stat.size};}
+    catch{this.configStamp=null;this.configWarning=null;return;}
+    if(this.configStamp&&this.configStamp.mtimeMs===stamp.mtimeMs&&this.configStamp.size===stamp.size)return;
+    this.configStamp=stamp;
+    let config:ReturnType<typeof readConnectionsFile>;
+    try{config=readConnectionsFile(this.connectionsFile,defaults);}
+    catch(error){this.configWarning=error instanceof AppError?error.message:`本机模型配置无法读取：${this.connectionsFile}。`;return;}
+    if(!config){this.configWarning=null;return;}
     const imported=this.store.db.prepare('SELECT source_hash FROM ai_config_import WHERE source_path=?').get(this.connectionsFile) as {source_hash:string}|undefined;
-    if(imported?.source_hash===config.hash)return;
+    if(imported?.source_hash===config.hash){this.configWarning=null;return;}
     this.importing=true;
+    const pendingCredentials:Array<{id:string;apiKey?:string;clearApiKey?:boolean}>=config.connections.flatMap(connection=>
+      connection.settings.clearApiKey||connection.settings.apiKey?[{id:connection.id,apiKey:connection.settings.apiKey,clearApiKey:connection.settings.clearApiKey}]:[]);
     try{this.store.db.transaction(()=>{
-      for(const connection of config.connections)this.updateSettings(connection.settings,connection.id);
-      this.activate(config.activeId);
-      this.store.db.prepare('INSERT INTO ai_config_import(source_path,source_hash) VALUES(?,?) ON CONFLICT(source_path) DO UPDATE SET source_hash=excluded.source_hash').run(this.connectionsFile!,config.hash);
-    })();}finally{this.importing=false;}
+      for(const connection of config!.connections)this.writeSettingsRow(connection.settings,connection.id);
+      this.activate(config!.activeId);
+      this.store.db.prepare('INSERT INTO ai_config_import(source_path,source_hash) VALUES(?,?) ON CONFLICT(source_path) DO UPDATE SET source_hash=excluded.source_hash').run(this.connectionsFile!,config!.hash);
+    })();}
+    catch(error){this.configStamp=null;this.configWarning=error instanceof AppError?error.message:`本机模型配置无法导入：${this.connectionsFile}。`;return;}
+    finally{this.importing=false;}
+    let credentialWarning:string|null=null;
+    for(const pending of pendingCredentials){
+      try{if(pending.clearApiKey)this.credentials.set('',pending.id);else if(pending.apiKey)this.credentials.set(pending.apiKey,pending.id);}
+      catch{credentialWarning='本机模型密钥未能写入凭据目录；请在模型连接设置中重新保存密钥。';}
+    }
+    this.configWarning=credentialWarning;
   }
+  warning():string|null{this.reloadFile();return this.configWarning;}
   settings(id?:string): ModelSettings {
     this.reloadFile();id??=this.activeId();
     const row = this.store.db.prepare('SELECT config FROM ai_settings WHERE id=?').get(id) as {config:string} | undefined;
@@ -133,11 +154,31 @@ export class AiService {
   addConnection(input:UpdateModelSettings):ModelSettings {
     const id=randomUUID();const result=this.updateSettings(input,id);this.activate(id);return result;
   }
+  private writeSettingsRow(input: UpdateModelSettings, id: string): void {
+    if (input.contextWindow <= input.maxOutputTokens + 256) throw new AppError(400, 'CONTEXT_BUDGET', '上下文窗口需要大于输出额度，并为输入保留空间。');
+    const { apiKey: _apiKey, clearApiKey: _clearApiKey, ...configuration } = input;
+    this.store.db.prepare('INSERT INTO ai_settings(id,config) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config').run(id, JSON.stringify({ ...configuration, id }));
+  }
   updateSettings(input: UpdateModelSettings,id=this.activeId()): ModelSettings {
     if (input.contextWindow <= input.maxOutputTokens + 256) throw new AppError(400, 'CONTEXT_BUDGET', '上下文窗口需要大于输出额度，并为输入保留空间。');
-    const { apiKey, clearApiKey, ...configuration } = input;
-    if (clearApiKey) this.credentials.set('',id); else if (apiKey) this.credentials.set(apiKey,id);
-    this.store.db.prepare('INSERT INTO ai_settings(id,config) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config').run(id,JSON.stringify({ ...configuration, id }));
+    const { apiKey, clearApiKey } = input;
+    const credentialChange = !!(apiKey || clearApiKey);
+    const previousRow = this.store.db.prepare('SELECT config FROM ai_settings WHERE id=?').get(id) as {config:string}|undefined;
+    let previousKey = '';
+    if (credentialChange) {
+      try { previousKey = this.credentials.get(id); }
+      catch { throw new AppError(500, 'CREDENTIAL_UNAVAILABLE', '本机模型凭据暂时无法读取，请在模型设置中重新保存密钥。'); }
+    }
+    this.writeSettingsRow(input, id);
+    if (credentialChange) {
+      try { if (clearApiKey) this.credentials.set('', id); else this.credentials.set(apiKey!, id); }
+      catch (error) {
+        // Keep the stored settings and credential file consistent if the credential write fails.
+        try { if (previousRow) this.store.db.prepare('UPDATE ai_settings SET config=? WHERE id=?').run(previousRow.config, id); else this.store.db.prepare('DELETE FROM ai_settings WHERE id=?').run(id); } catch { /* Keep the credential error. */ }
+        try { this.credentials.set(previousKey, id); } catch { /* Keep the credential error. */ }
+        throw error instanceof AppError ? error : new AppError(500, 'CREDENTIAL_WRITE', 'API 密钥未能保存到本机凭据目录，模型设置未更新。');
+      }
+    }
     return this.settings(id);
   }
   async catalog(id:string):Promise<{models:string[]}> {
@@ -191,14 +232,26 @@ export class AiService {
     return (this.store.db.prepare('SELECT payload FROM ai_calls WHERE job_id=? ORDER BY rowid').all(id) as Array<{payload:string}>).map((row)=>JSON.parse(row.payload) as AiCall);
   }
   private writeCall(call: AiCall):void {this.store.db.prepare('INSERT INTO ai_calls(id,job_id,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload').run(call.id,call.jobId,JSON.stringify(call));}
+  private broadcast(jobId: string, frame: string): void {
+    for(const listener of this.listeners.get(jobId)??[]) if(!listener.destroyed)listener.write(frame);
+  }
   private write(job:AiJob):void {
     job.updatedAt=timestamp();
     const event=this.store.db.transaction(()=>{
       this.store.db.prepare('UPDATE ai_jobs SET status=?,job=? WHERE id=?').run(job.status,JSON.stringify(job),job.id);
       return this.store.db.prepare('INSERT INTO ai_events(job_id,payload,created_at) VALUES(?,?,?)').run(job.id,JSON.stringify({status:job.status,outputLength:job.output.length,updatedAt:job.updatedAt}),timestamp());
     })();
-    const frame=`id: ${event.lastInsertRowid}\nevent: job\ndata: ${JSON.stringify({job})}\n\n`;
-    for(const listener of this.listeners.get(job.id)??[]) if(!listener.destroyed)listener.write(frame);
+    this.broadcast(job.id, `id: ${event.lastInsertRowid}\nevent: job\ndata: ${JSON.stringify({job})}\n\n`);
+  }
+  /** Streamed chunks are persisted as full job snapshots but broadcast as small deltas; the full job follows on status changes and reconnects. */
+  private writeDelta(job:AiJob,delta:string):void {
+    job.updatedAt=timestamp();
+    const event=this.store.db.transaction(()=>{
+      this.store.db.prepare('UPDATE ai_jobs SET status=?,job=? WHERE id=?').run(job.status,JSON.stringify(job),job.id);
+      return this.store.db.prepare('INSERT INTO ai_events(job_id,payload,created_at) VALUES(?,?,?)').run(job.id,JSON.stringify({status:job.status,outputLength:job.output.length,updatedAt:job.updatedAt}),timestamp());
+    })();
+    if(!delta)return;
+    this.broadcast(job.id, `id: ${event.lastInsertRowid}\nevent: delta\ndata: ${JSON.stringify({delta,outputLength:job.output.length,updatedAt:job.updatedAt})}\n\n`);
   }
 
   preview(input: CreateAiJobInput): ContextPreview { return this.context.preparePreview(input, this.settings()); }
@@ -233,7 +286,12 @@ export class AiService {
       this.store.db.prepare('INSERT INTO ai_jobs(id,request_id,book_id,chapter_id,status,job,input,settings,reserved_cost,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(value.id,input.requestId,value.bookId,value.chapterId,value.status,JSON.stringify(value),JSON.stringify(input),JSON.stringify(settings),reservation,time);
       this.write(value);return value;
     })();
-    queueMicrotask(()=>{if(!this.closed&&this.get(job.id).status==='queued'){const work=this.execute(job.id).finally(()=>this.running.delete(job.id));this.running.set(job.id,work);}});
+    queueMicrotask(()=>{
+      if(this.closed)return;
+      let status:AiJob['status'];
+      try{status=this.get(job.id).status;}catch{return;}
+      if(status==='queued'){const work=this.execute(job.id).catch(()=>undefined).finally(()=>this.running.delete(job.id));this.running.set(job.id,work);}
+    });
     return job;
   }
   cancel(id:string):AiJob {
@@ -307,8 +365,8 @@ export class AiService {
 
 export function registerAiRoutes(app:FastifyInstance,store:Store,options:AiOptions={}):AiService {
   const service=new AiService(store,options);
-  app.get('/api/model',async()=>({settings:service.settings()}));
-  app.get('/api/models',async()=>service.connections());
+  app.get('/api/model',async()=>({settings:service.settings(),configWarning:service.warning()}));
+  app.get('/api/models',async()=>({...service.connections(),configWarning:service.warning()}));
   app.post('/api/models',async(request,reply)=>reply.code(201).send({settings:service.addConnection(inputs.modelSettings(request.body))}));
   app.post('/api/models/:connectionId/activate',async(request)=>({settings:service.activate(param(request,'connectionId'))}));
   app.get('/api/models/:connectionId/catalog',async(request)=>service.catalog(param(request,'connectionId')));

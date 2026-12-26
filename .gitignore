@@ -33,11 +33,9 @@ connections.json
 database.json
 /backups/
 /logs/
+/_待手动清理-*/
 
 # Local planning, personal audits and one-off live-provider checks
 /notes.md
 /task_plan.md
 /AI小说项目调研-2026-10-25.md
-/docs/OPTIMIZATION_ROADMAP-2026-10-26.md
-/scripts/audit-personal-atlas-upgrade.mjs
-/tests/live-provider-check.ts

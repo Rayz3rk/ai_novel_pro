@@ -40,7 +40,16 @@ export function replaceSelection(document: ManuscriptDocument, selection: TextSe
   const fragment = inline
     ? Fragment.from(replacement ? schema.text(replacement) : [])
     : Fragment.fromArray(lines.map((line) => schema.nodes.paragraph!.create(null, line ? schema.text(line) : null)));
-  const transformed = new Transform(parsed).replaceRange(selection.from, selection.to, new Slice(fragment, inline ? 0 : 1, inline ? 0 : 1));
-  const json: unknown = transformed.doc.toJSON();
+  const $from = parsed.resolve(selection.from);
+  const $to = parsed.resolve(selection.to);
+  const openStart = inline ? 0 : Math.min(1, $from.depth);
+  const openEnd = inline ? 0 : Math.min(1, $to.depth);
+  let json: unknown;
+  try {
+    const transformed = new Transform(parsed).replaceRange(selection.from, selection.to, new Slice(fragment, openStart, openEnd));
+    json = transformed.doc.toJSON();
+  } catch {
+    throw new AppError(409, 'SELECTION_CHANGED', '选中的文字与替换内容无法合并，请重新选择后再试。');
+  }
   return validateDocument(json);
 }

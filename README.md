@@ -59,11 +59,12 @@ pnpm start
 - 模型配置：参考 `config-examples/connections.example.json`，保存为 `../novel-private/connections.json`，或在“模型连接”界面设置。
 - 数据库配置：参考 `config-examples/database.example.json`，保存为 `../novel-private/database.json`。
 - API 密钥保存于 `../novel-private/credentials/`，不进入作品数据库和应用备份。
+- 如需把配置放到其它位置，可设置环境变量 `NOVEL_PRIVATE_DIR` 指向项目目录之外的文件夹；配置与凭据仍不允许放在项目目录内。
 - 作品、配置、备份、日志、测试输出、参考源码副本和本机审计由 `.gitignore` 排除；发布前仍须检查实际提交文件。
 
 连接模型时，所选正文和资料会发往配置的平台。备份及冻结评测样本可能含有作品，应按私人文件保管。
 
-## 开发与测试
+## 开发与构建
 
 旧版 `ai_novel` PostgreSQL 小说库可在停止当前服务后执行 `pnpm import:legacy -- "D:/projects/ai_novel"` 导入。工具读取旧项目 `.env` 的数据库连接，在事务中导入小说、草稿、正文版本和设定，重复执行会跳过已导入作品。源快照、导入前备份及报告保存在 `data/backups/legacy-import-*/`。不会导入旧模型密钥；旧审阅和运行日志保留在源快照中。
 
@@ -73,18 +74,11 @@ pnpm start
 
 ```bash
 pnpm typecheck
-pnpm test
 pnpm build
-pnpm eval:creative
+pnpm smoke
 ```
 
-测试使用隔离数据库和固定模型样本。默认测试使用临时 SQLite；只有显式启用 `NOVEL_TEST_POSTGRES=1` 才会创建隔离 PostgreSQL 测试库，测试结束后自动删除本轮创建的库，清理失败会使测试报错。不会对正式作品库重置表或运行写入测试。浏览器脚本见 `tests/e2e/`，需要 Python Playwright；可用 `NOVEL_TEST_URL` 和 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定地址和浏览器。不要针对个人作品库运行写入测试。
-
-README 截图可在安装 Python Playwright 后重新生成；脚本会创建独立演示库，并在结束时关闭测试服务：
-
-```bash
-python scripts/run-ui-tests.py tests/e2e/readme_screenshots.py
-```
+项目已移除完整测试套件与验证脚本，仅保留应用源码、构建工具、产品文档与一个隔离启动冒烟脚本：`pnpm smoke` 在临时目录以独立 SQLite 启动构建后的服务，检查健康接口、作品列表与备份接口，不读取个人作品库，也不调用模型服务。README 展示截图保留为静态素材。
 
 Windows 发布构建为 `pnpm release`，输出到 `artifacts/`。仓库只保存源码与发布脚本，不包含配置、作品或构建包。
 
@@ -94,6 +88,4 @@ Windows 发布构建为 `pnpm release`，输出到 `artifacts/`。仓库只保�
 - [数据库与迁移](docs/STORAGE.md) · [Windows 说明](docs/PORTABLE_GUIDE.md)
 - [基础 API](docs/M1_API.md) · [AI API](docs/M2_M3_API.md) · [图谱 API](docs/ATLAS_API.md)
 - [创作技能](docs/CREATIVE_GUIDE.md) · [设定与关系图](docs/SETTING_GUIDE.md)
-- [离线评测](docs/QUALITY_COMPARISON.md) · [功能验收](docs/ACCEPTANCE.md)
 - [参考项目与取舍](docs/REFERENCES.md) · [更新记录](CHANGELOG.md)
-- [本轮优化结果](docs/OPTIMIZATION_RESULT-2026-11-11.md)

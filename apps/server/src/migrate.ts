@@ -2,11 +2,11 @@ import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { projectRoot } from './app.js';
 import { migrateSqliteToPostgres } from './storage-migration.js';
-import { loadStorageConfig } from './storage-config.js';
+import { loadStorageConfig, privateDirectory } from './storage-config.js';
 
 const value = (flag: string, fallback: string) => { const index = process.argv.indexOf(flag); return index < 0 ? fallback : process.argv[index + 1] ?? fallback; };
 const dataDir = resolve(projectRoot, process.env.NOVEL_DATA_DIR ?? 'data');
-const privateDir = resolve(projectRoot, '../novel-private');
+const privateDir = privateDirectory(projectRoot);
 try {
   const file = resolve(projectRoot, value('--database-file', process.env.NOVEL_DATABASE_FILE ?? resolve(privateDir, 'database.json')));
   const loaded = loadStorageConfig(projectRoot, dataDir, file);

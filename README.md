@@ -35,7 +35,7 @@ pnpm build
 pnpm start
 ```
 
-打开 http://127.0.0.1:4318 。Windows 也可双击 `start.bat`；开发模式为 `pnpm dev` 或 `start-dev.bat`，前端地址 http://127.0.0.1:5173 。停止时在终端按 Ctrl+C。
+打开 http://127.0.0.1:4318 。Windows 可双击 `start.bat`：服务在后台运行，看到启动成功提示后按任意键关闭启动窗口即可，停止时双击 `stop.bat`。开发模式为 `pnpm dev` 或 `start-dev.bat`（前端地址 http://127.0.0.1:5173），同样在后台运行并用 `stop.bat` 停止；在终端直接运行 `pnpm start` 或 `pnpm dev` 时仍在前台，按 Ctrl+C 停止。后台运行日志位于 `logs/`。
 
 ## 功能
 

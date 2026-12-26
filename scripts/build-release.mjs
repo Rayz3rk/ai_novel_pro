@@ -41,8 +41,8 @@ await cp(node, join(stage, '.runtime/node.exe')); await cp(license, join(stage, 
 for (const file of ['main.js', 'postgres-worker.js', 'migrate.js']) if (!existsSync(join(stage, 'apps/server/dist', file))) throw new Error(`缺少发布入口 ${file}`);
 await cp(join(root, 'apps/web/dist'), join(stage, 'apps/web/dist'), { recursive: true });
 await mkdir(join(stage, 'scripts'), { recursive: true });
-for (const file of ['start.ps1', 'migrate.ps1', 'prepare-runtime.mjs']) await cp(join(root, 'scripts', file), join(stage, 'scripts', file));
-for (const file of ['start.bat', 'migrate.bat']) await cp(join(root, file), join(stage, file));
+for (const file of ['start.ps1', 'stop.ps1', 'migrate.ps1', 'prepare-runtime.mjs']) await cp(join(root, 'scripts', file), join(stage, 'scripts', file));
+for (const file of ['start.bat', 'stop.bat', 'migrate.bat']) await cp(join(root, file), join(stage, file));
 await cp(join(root, 'docs/PORTABLE_GUIDE.md'), join(stage, '使用说明.md'));
 await cp(join(root, 'docs/CREATIVE_GUIDE.md'), join(stage, '创作技能说明.md'));
 await cp(join(root, 'docs/SETTING_GUIDE.md'), join(stage, '设定图谱说明.md'));
@@ -72,7 +72,7 @@ async function walk(path, base, output, collectLinks) {
   } else if (status.isFile()) output.set(name, await readFile(path));
 }
 // Explicit input list excludes src, data, credentials, references, audit builds and developer caches copied by deploy.
-for (const path of ['.runtime', 'apps/server/dist', 'apps/server/node_modules', 'apps/server/package.json', 'apps/web/dist', 'scripts', 'config-examples', 'package.json', '.distribution.json', 'start.bat', 'migrate.bat', '使用说明.md', '创作技能说明.md', '设定图谱说明.md', 'CHANGELOG.md']) await walk(join(stage, path), stage, files, true);
+for (const path of ['.runtime', 'apps/server/dist', 'apps/server/node_modules', 'apps/server/package.json', 'apps/web/dist', 'scripts', 'config-examples', 'package.json', '.distribution.json', 'start.bat', 'stop.bat', 'migrate.bat', '使用说明.md', '创作技能说明.md', '设定图谱说明.md', 'CHANGELOG.md']) await walk(join(stage, path), stage, files, true);
 files.set('dependency-links.json', Buffer.from(JSON.stringify(links, null, 2)));
 
 const notices = [];
@@ -118,7 +118,7 @@ function archive(entries, prefix) {
 }
 const runtimeZip = archive(files, `shujian-${version}-windows-x64`);
 const sourceFiles = new Map();
-for (const path of ['apps/server/src', 'apps/server/package.json', 'apps/server/tsconfig.json', 'apps/server/tsup.config.ts', 'apps/web/src', 'apps/web/index.html', 'apps/web/package.json', 'apps/web/tsconfig.json', 'apps/web/vite.config.ts', 'packages/contracts', 'scripts', 'config-examples', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json', '.node-version', '.gitignore', 'start.bat', 'start-dev.bat', 'migrate.bat', 'README.md', 'CHANGELOG.md']) {
+for (const path of ['apps/server/src', 'apps/server/package.json', 'apps/server/tsconfig.json', 'apps/server/tsup.config.ts', 'apps/web/src', 'apps/web/index.html', 'apps/web/package.json', 'apps/web/tsconfig.json', 'apps/web/vite.config.ts', 'packages/contracts', 'scripts', 'config-examples', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json', '.node-version', '.gitignore', 'start.bat', 'start-dev.bat', 'stop.bat', 'migrate.bat', 'README.md', 'CHANGELOG.md']) {
   // Contract workspace dependencies are never vendored into the source archive.
   if (path === 'packages/contracts') {
     for (const child of ['src', 'package.json', 'tsconfig.json']) await walk(join(root, path, child), root, sourceFiles, false);

@@ -53,6 +53,16 @@ const migrations = [{
       day TEXT PRIMARY KEY, words INTEGER NOT NULL CHECK(words >= 0), updated_at TEXT NOT NULL
     );
   `,
+}, {
+  version: 5,
+  sql: `
+    CREATE TABLE invite_codes (
+      id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL,
+      max_uses INTEGER NOT NULL CHECK(max_uses >= 1), used_count INTEGER NOT NULL DEFAULT 0 CHECK(used_count >= 0),
+      created_at TEXT NOT NULL, expires_at TEXT, disabled_at TEXT, last_used_at TEXT
+    );
+    CREATE INDEX invite_codes_created ON invite_codes(created_at DESC);
+  `,
 }];
 
 export function migrate(db: Database): void {

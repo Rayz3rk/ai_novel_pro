@@ -59,6 +59,16 @@ async function json(path, init = {}) {
   return { status: response.status, body };
 }
 const postJson = (path, value, init = {}) => json(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(value), ...init });
+function accountCli(args) {
+  return new Promise((resolveCli) => {
+    const cli = spawn(`pnpm account ${args}`, { cwd: root, env, shell: process.platform === 'win32', windowsHide: true });
+    let output = '';
+    cli.stdout.on('data', (chunk) => { output += chunk.toString(); });
+    cli.stderr.on('data', (chunk) => { output += chunk.toString(); });
+    cli.on('error', (error) => resolveCli({ code: -1, output: `${output}${error.message}` }));
+    cli.on('close', (code) => resolveCli({ code, output }));
+  });
+}
 function rawGet(path, headers) {
   return new Promise((resolveResult, reject) => {
     const request = httpRequest({ host: '127.0.0.1', port, path, method: 'GET', headers }, (response) => {
@@ -91,7 +101,20 @@ try {
   const registered = await postJson('/api/auth/register', { username: 'smoke_user', password: 'smoke-pass-123' }, { withCookie: false });
   check('创建首个账号并登录', registered.status === 201 && registered.body?.user?.username === 'smoke_user' && cookie.startsWith('shujian_session='));
   const closed = await postJson('/api/auth/register', { username: 'second_user', password: 'smoke-pass-456' }, { withCookie: false, keepCookie: false });
-  check('存在账号后关闭公开注册', closed.status === 403 && closed.body?.error?.code === 'REGISTRATION_CLOSED');
+  check('存在账号后无邀请码不能注册', closed.status === 403 && closed.body?.error?.code === 'INVITE_REQUIRED');
+  const inviteCreated = await accountCli('invite smoke --uses 2 --days 1');
+  const inviteCode = /邀请码：([A-Z0-9-]+)/.exec(inviteCreated.output)?.[1] ?? '';
+  check('生成邀请码', inviteCreated.code === 0 && /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(inviteCode), inviteCode);
+  const badInvite = await postJson('/api/auth/register', { username: 'smoke_guest0', password: 'guest-pass-123', inviteCode: 'AAAA-BBBB-CCCC' }, { withCookie: false, keepCookie: false });
+  check('拒绝无效邀请码', badInvite.status === 403 && badInvite.body?.error?.code === 'INVITE_INVALID');
+  const takenInvite = await postJson('/api/auth/register', { username: 'smoke_user', password: 'guest-pass-123', inviteCode }, { withCookie: false, keepCookie: false });
+  check('重复账号不消耗邀请码', takenInvite.status === 409 && takenInvite.body?.error?.code === 'USERNAME_TAKEN');
+  const guest1 = await postJson('/api/auth/register', { username: 'smoke_guest1', password: 'guest-pass-123', inviteCode }, { withCookie: false, keepCookie: false });
+  check('使用邀请码注册账号', guest1.status === 201 && guest1.body?.user?.username === 'smoke_guest1');
+  const guest2 = await postJson('/api/auth/register', { username: 'smoke_guest2', password: 'guest-pass-123', inviteCode }, { withCookie: false, keepCookie: false });
+  check('邀请码可多次使用到上限', guest2.status === 201 && guest2.body?.user?.username === 'smoke_guest2');
+  const guest3 = await postJson('/api/auth/register', { username: 'smoke_guest3', password: 'guest-pass-123', inviteCode }, { withCookie: false, keepCookie: false });
+  check('邀请码用完即失效', guest3.status === 403 && guest3.body?.error?.code === 'INVITE_INVALID');
   const badLogin = await postJson('/api/auth/login', { username: 'smoke_user', password: 'wrong-password' }, { withCookie: false, keepCookie: false });
   check('错误密码被拒绝', badLogin.status === 401 && badLogin.body?.error?.code === 'INVALID_CREDENTIALS');
   const storage = await json('/api/storage');
@@ -167,15 +190,8 @@ try {
   check('退出登录后会话失效', logout.status === 200 && afterLogout.status === 401);
   const relogin = await postJson('/api/auth/login', { username: 'smoke_user', password: 'smoke-pass-123' }, { withCookie: false });
   check('重新登录', relogin.status === 200 && relogin.body?.user?.username === 'smoke_user');
-  const accountCli = await new Promise((resolveCli) => {
-    const cli = spawn('pnpm account list', { cwd: root, env, shell: process.platform === 'win32', windowsHide: true });
-    let output = '';
-    cli.stdout.on('data', (chunk) => { output += chunk.toString(); });
-    cli.stderr.on('data', (chunk) => { output += chunk.toString(); });
-    cli.on('error', (error) => resolveCli({ code: -1, output: `${output}${error.message}` }));
-    cli.on('close', (code) => resolveCli({ code, output }));
-  });
-  check('服务运行时账号命令可用', accountCli.code === 0 && accountCli.output.includes('smoke_user'), accountCli.code === 0 ? '' : accountCli.output.trim().slice(-200));
+  const accountCliList = await accountCli('list');
+  check('服务运行时账号命令可用', accountCliList.code === 0 && accountCliList.output.includes('smoke_user'), accountCliList.code === 0 ? '' : accountCliList.output.trim().slice(-200));
   try { await access(resolve(root, 'apps/web/dist/index.html')); }
   catch { check('前端页面', true, '未构建，跳过'); }
   if (checks.every((item) => item.name !== '前端页面')) {

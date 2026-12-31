@@ -10,7 +10,7 @@ declare module 'fastify' {
 
 export interface AccountUser { id: string; username: string; createdAt: string; updatedAt: string; }
 export interface AuthStatusBody { authenticated: boolean; user: AccountUser | null; setupRequired: boolean; remoteAccess: boolean; }
-export interface AuthHooks { accounts: AccountService; sessions: SessionService; publicAccess: boolean; }
+export interface AuthHooks { accounts: AccountService; sessions: SessionService; invites: InviteService; publicAccess: boolean; }
 
 interface UserRow { id: string; username: string; password_hash: string; created_at: string; updated_at: string; }
 interface SessionRow { token_hash: string; user_id: string; username: string; expires_at: string; last_seen_at: string; created_at: string; updated_at: string; }
@@ -20,6 +20,8 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const LAST_SEEN_UPDATE_MS = 60 * 60 * 1000;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64, maxmem: 64 * 1024 * 1024 };
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const INVITE_LENGTH = 12;
 
 const nowIso = (): string => new Date().toISOString();
 
@@ -120,6 +122,103 @@ export class AccountService {
     const secret = validatePassword(password);
     const result = this.db.prepare('UPDATE users SET password_hash=?, updated_at=? WHERE id=?').run(hashPassword(secret), nowIso(), userId);
     if (result.changes !== 1) throw new AppError(404, 'NOT_FOUND', '账号不存在。');
+  }
+}
+
+export interface InviteRecord {
+  id: string; label: string; createdAt: string; expiresAt: string | null;
+  maxUses: number; usedCount: number; disabledAt: string | null; lastUsedAt: string | null;
+}
+export type InviteStatus = 'active' | 'used' | 'expired' | 'disabled';
+export interface InviteSummary extends InviteRecord { status: InviteStatus; }
+interface InviteRow {
+  id: string; code_hash: string; label: string; max_uses: number | string; used_count: number | string;
+  created_at: string; expires_at: string | null; disabled_at: string | null; last_used_at: string | null;
+}
+
+export function normalizeInviteCode(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const normalized = value.normalize('NFKC').toUpperCase().replace(/[\s-]+/g, '');
+  return /^[A-Z0-9]{12}$/.test(normalized) ? normalized : null;
+}
+
+export function formatInviteCode(code: string): string {
+  return code.match(/.{1,4}/g)?.join('-') ?? code;
+}
+
+function inviteKey(code: string): string {
+  return createHash('sha256').update(code).digest('hex');
+}
+
+function mapInvite(row: InviteRow): InviteRecord {
+  return {
+    id: row.id, label: row.label, createdAt: row.created_at, expiresAt: row.expires_at,
+    maxUses: Number(row.max_uses), usedCount: Number(row.used_count),
+    disabledAt: row.disabled_at, lastUsedAt: row.last_used_at,
+  };
+}
+
+function inviteStatus(invite: InviteRecord, now = Date.now()): InviteStatus {
+  if (invite.disabledAt) return 'disabled';
+  if (invite.expiresAt && Date.parse(invite.expiresAt) <= now) return 'expired';
+  if (invite.usedCount >= invite.maxUses) return 'used';
+  return 'active';
+}
+
+export class InviteService {
+  constructor(private readonly db: Database) {}
+
+  create(options: { label?: unknown; maxUses?: unknown; days?: unknown } = {}): { invite: InviteSummary; code: string } {
+    const label = (options.label === undefined || options.label === null ? '' : String(options.label)).trim().slice(0, 60) || '邀请码';
+    const maxUses = options.maxUses === undefined ? 1 : Number(options.maxUses);
+    if (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > 1000) throw new AppError(400, 'VALIDATION_ERROR', '邀请码可用次数应为 1–1000。');
+    const days = options.days === undefined ? 7 : Number(options.days);
+    if (!Number.isFinite(days) || days < 0 || days > 3650) throw new AppError(400, 'VALIDATION_ERROR', '邀请码有效天数应为 0–3650（0 表示永不过期）。');
+    const now = Date.now();
+    const createdAt = new Date(now).toISOString();
+    const expiresAt = days === 0 ? null : new Date(now + Math.round(days * 24 * 60 * 60 * 1000)).toISOString();
+    const bytes = randomBytes(INVITE_LENGTH);
+    let code = '';
+    for (let index = 0; index < INVITE_LENGTH; index++) code += INVITE_ALPHABET[bytes[index]! % INVITE_ALPHABET.length];
+    const id = randomUUID();
+    this.db.prepare('INSERT INTO invite_codes(id,code_hash,label,max_uses,used_count,created_at,expires_at) VALUES(?,?,?,?,?,?,?)').run(
+      id, inviteKey(code), label, maxUses, 0, createdAt, expiresAt,
+    );
+    const invite: InviteSummary = {
+      id, label, createdAt, expiresAt, maxUses, usedCount: 0, disabledAt: null, lastUsedAt: null, status: 'active',
+    };
+    return { invite, code: formatInviteCode(code) };
+  }
+
+  list(): InviteSummary[] {
+    const now = Date.now();
+    return (this.db.prepare('SELECT * FROM invite_codes ORDER BY created_at DESC').all() as unknown as InviteRow[])
+      .map((row) => { const invite = mapInvite(row); return { ...invite, status: inviteStatus(invite, now) }; });
+  }
+
+  revoke(id: string): InviteSummary {
+    const row = this.db.prepare('SELECT * FROM invite_codes WHERE id=?').get(id) as InviteRow | undefined;
+    if (!row) throw new AppError(404, 'NOT_FOUND', '邀请码不存在。');
+    if (!row.disabled_at) this.db.prepare('UPDATE invite_codes SET disabled_at=? WHERE id=?').run(new Date().toISOString(), id);
+    const updated = this.db.prepare('SELECT * FROM invite_codes WHERE id=?').get(id) as InviteRow;
+    const invite = mapInvite(updated);
+    return { ...invite, status: inviteStatus(invite) };
+  }
+
+  requireUsable(rawCode: unknown): InviteRecord {
+    const code = normalizeInviteCode(rawCode);
+    const row = code ? this.db.prepare('SELECT * FROM invite_codes WHERE code_hash=?').get(inviteKey(code)) as InviteRow | undefined : undefined;
+    if (!row) throw new AppError(403, 'INVITE_INVALID', '邀请码无效、已过期或已用完。');
+    const invite = mapInvite(row);
+    if (inviteStatus(invite) !== 'active') throw new AppError(403, 'INVITE_INVALID', '邀请码无效、已过期或已用完。');
+    return invite;
+  }
+
+  consume(id: string): void {
+    const result = this.db.prepare(
+      'UPDATE invite_codes SET used_count=used_count+1,last_used_at=? WHERE id=? AND used_count<max_uses AND disabled_at IS NULL',
+    ).run(new Date().toISOString(), id);
+    if (result.changes !== 1) throw new AppError(403, 'INVITE_INVALID', '邀请码无效、已过期或已用完。');
   }
 }
 
@@ -234,6 +333,7 @@ export function registerAuthRoutes(app: FastifyInstance, store: Store, options: 
   const publicAccess = options.publicAccess === true;
   const accounts = new AccountService(store.db);
   const sessions = new SessionService(store.db);
+  const invites = new InviteService(store.db);
   const limiter = new LoginLimiter();
 
   const requireUser = (request: FastifyRequest): AccountUser => {
@@ -256,21 +356,44 @@ export function registerAuthRoutes(app: FastifyInstance, store: Store, options: 
     reply.header('set-cookie', sessionCookie(session.token, session.maxAgeSeconds, request.protocol === 'https'));
   };
 
+  const setupOpen = (): boolean => !publicAccess && accounts.count() === 0;
+
   app.get('/api/auth/status', async (request, reply) => {
     const user = request.shujianUser ?? null;
-    const body: AuthStatusBody = { authenticated: Boolean(user), user, setupRequired: accounts.count() === 0, remoteAccess: publicAccess };
+    const body: AuthStatusBody = { authenticated: Boolean(user), user, setupRequired: setupOpen(), remoteAccess: publicAccess };
     return reply.header('cache-control', 'no-store').send(body);
   });
 
   app.post('/api/auth/register', async (request, reply) => {
     reply.header('cache-control', 'no-store');
-    if (publicAccess) throw new AppError(403, 'REGISTRATION_CLOSED', '公网模式已关闭公开注册，请在服务器本机创建账号。');
-    if (accounts.count() > 0) throw new AppError(403, 'REGISTRATION_CLOSED', '已经存在账号，请直接登录。');
     const body = bodyObject(request.body);
     try {
-      const user = accounts.create(body.username, body.password);
-      startSession(request, reply, user);
-      return reply.code(201).send({ user });
+      if (setupOpen()) {
+        const user = accounts.create(body.username, body.password);
+        startSession(request, reply, user);
+        return reply.code(201).send({ user });
+      }
+      if (typeof body.inviteCode !== 'string' || !body.inviteCode.trim()) {
+        throw new AppError(403, 'INVITE_REQUIRED', '注册需要邀请码，请向管理员获取。');
+      }
+      const key = `register|${request.ip}`;
+      limiter.check(key);
+      try {
+        const user = store.db.transaction(() => {
+          const invite = invites.requireUsable(body.inviteCode);
+          const name = normalizeUsername(body.username);
+          const secret = validatePassword(body.password);
+          if (accounts.find(name)) throw new AppError(409, 'USERNAME_TAKEN', '这个账号已经存在，请直接登录。');
+          invites.consume(invite.id);
+          return accounts.create(name, secret);
+        })();
+        limiter.success(key);
+        startSession(request, reply, user);
+        return reply.code(201).send({ user });
+      } catch (error) {
+        if (error instanceof AppError && (error.code === 'INVITE_INVALID' || error.code === 'INVITE_REQUIRED')) limiter.fail(key);
+        throw error;
+      }
     } catch (error) {
       if (error instanceof AppError && error.code === 'USERNAME_TAKEN') throw new AppError(409, 'USERNAME_TAKEN', '这个账号已经存在，请直接登录。');
       throw error;
@@ -311,5 +434,5 @@ export function registerAuthRoutes(app: FastifyInstance, store: Store, options: 
     return reply.header('cache-control', 'no-store').send({ ok: true });
   });
 
-  return { accounts, sessions, publicAccess };
+  return { accounts, sessions, invites, publicAccess };
 }

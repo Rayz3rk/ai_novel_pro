@@ -59,7 +59,7 @@ New-NetFirewallRule -DisplayName "Shujian Public 4318" -Direction Inbound -Proto
 
 - 如果公网入口使用 TCP 隧道且没有 HTTPS，当前是 **HTTP 明文**：登录密码与会话 Cookie 会经过公网传输，请只在可信网络使用，并尽快修改初始密码（登录后点书架右上角账号入口 → 更新密码）；有条件时请在前方增加 HTTPS 反向代理。
 - 登录失败 8 次会锁定该账号 + 来源 IP 10 分钟；会话 Cookie 为 `HttpOnly; SameSite=Strict`，有效期 30 天。
-- 公网模式不允许通过网页首次注册账号，新账号只在本机用 `pnpm account create <账号>` 创建；`pnpm account list/create/password` 在公网服务运行时也可直接执行。
+- 公网模式仅允许凭邀请码注册：在服务器本机运行 `pnpm account invite [备注] [--uses N] [--days N]` 生成邀请码，把邀请码发给对方，对方在登录页点击「有邀请码？注册账号」完成注册；也可以用 `pnpm account create <账号>` 直接创建。`pnpm account list/create/password/invite/invites/revoke` 在公网服务运行时都可直接执行。
 - 公网模式仍会拒绝跨站请求和非 JSON 写请求；`/api/health`、登录接口、`/api/app/version` 与 App 安装包下载是公开的，其余 `/api/*` 都需要登录。
 - 电脑关机、睡眠或停止脚本后公网即不可访问；不要在公共电脑上保持登录状态。
 - 手机 App 的服务器地址填公网地址（或局域网地址）。App 1.0.2 起顶部显示连接状态，设置中可查看版本与检测连接，页面顶部下拉可刷新并自动检查更新。
@@ -72,6 +72,13 @@ pnpm account list
 
 # 创建账号（不填密码时自动生成）
 pnpm account create <账号>
+
+# 生成邀请码（默认 1 次、7 天有效；--days 0 永久有效）
+pnpm account invite <备注> --uses 1 --days 7
+
+# 查看 / 吊销邀请码
+pnpm account invites
+pnpm account revoke <邀请码编号>
 
 # 重设密码（旧会话全部失效，服务运行中也可执行）
 pnpm account password <账号>

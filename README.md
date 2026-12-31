@@ -18,7 +18,8 @@
 
 | 能力 | 使用方式 |
 | --- | --- |
-| 登录与账号 | 首次启动在界面创建账号，或用 `pnpm account create <账号>`；书架右上角账号按钮可修改密码、退出登录；服务运行时也可直接执行 `pnpm account list/create/password` |
+| 登录与账号 | 首次启动在界面创建账号，或用 `pnpm account create <账号>`；书架右上角账号按钮可修改密码、退出登录；服务运行时也可直接执行 `pnpm account list/create/password/invite/invites/revoke` |
+| 邀请码注册 | 运行 `pnpm account invite [备注] [--uses N] [--days N]` 生成邀请码，对方在登录页点「有邀请码？注册账号」完成注册；支持次数上限、有效期与吊销，邀请码只保存哈希 |
 | 公网访问 | 账号登录保护 + 公网模式，按 [公网部署指南](scripts/public/README-书间公网部署.md) 使用 `scripts/public/` 脚本与 NPS 隧道 |
 | Android App | `apps/android` 原生 WebView 壳：顶部显示连接状态，设置中查看版本与检测连接，恢复前台自动检查更新，顶部下拉刷新；支持文件上传与导出到下载目录；`pnpm app:build` 构建到 `artifacts/app`（当前 1.0.2） |
 | 继续写作与统计 | 书架顶部「继续写作」直接打开最近修改的章节；写作统计展示今日码字、连续创作天数、近 7 天、全书总字数与近 14 天趋势 |
@@ -41,13 +42,13 @@ pnpm build
 pnpm start
 ```
 
-打开 http://127.0.0.1:4318 。首次打开需要在页面创建账号（已有账号时直接登录）；也可以在项目目录运行 `pnpm account create <账号>`，忘记密码时用 `pnpm account password <账号>` 重设。Windows 可双击 `start.bat`：服务在后台运行，看到启动成功提示后按任意键关闭启动窗口即可，停止时双击 `stop.bat`。开发模式为 `pnpm dev` 或 `start-dev.bat`（前端地址 http://127.0.0.1:5173），同样在后台运行并用 `stop.bat` 停止；在终端直接运行 `pnpm start` 或 `pnpm dev` 时仍在前台，按 Ctrl+C 停止。后台运行日志位于 `logs/`。
+打开 http://127.0.0.1:4318 。首次打开需要在页面创建账号（已有账号时直接登录）；也可以在项目目录运行 `pnpm account create <账号>`，忘记密码时用 `pnpm account password <账号>` 重设。需要邀请新成员时，运行 `pnpm account invite [备注] [--uses N] [--days N]` 生成邀请码，对方在登录页点击「有邀请码？注册账号」注册。Windows 可双击 `start.bat`：服务在后台运行，看到启动成功提示后按任意键关闭启动窗口即可，停止时双击 `stop.bat`。开发模式为 `pnpm dev` 或 `start-dev.bat`（前端地址 http://127.0.0.1:5173），同样在后台运行并用 `stop.bat` 停止；在终端直接运行 `pnpm start` 或 `pnpm dev` 时仍在前台，按 Ctrl+C 停止。后台运行日志位于 `logs/`。
 
 公网部署使用 `scripts/public/start-shujian-public.bat`（监听 `0.0.0.0:4318`，公网模式关闭公开注册），详见 [公网部署指南](scripts/public/README-书间公网部署.md)。Android App 使用 `pnpm app:build` 构建，最新安装包与更新清单输出到 `artifacts/app/`，首次启动时在 App 内填写服务器地址（局域网 IP 或公网地址）。
 
 ## 功能
 
-- 账号登录、修改密码、退出登录；密码加盐哈希保存，会话仅存储在 HttpOnly Cookie 中，登录失败自动限流。
+- 账号登录、修改密码、退出登录；密码加盐哈希保存，会话仅存储在 HttpOnly Cookie 中，登录失败自动限流；支持凭邀请码注册新账号（可限次数、有效期、吊销）。
 - 书架、章节、正文编辑、自动保存、版本检查、应急副本与冲突稿导出。
 - 小说和章节删除、引用明细、章节归档与恢复、删除前自动备份、空作品新增章节。
 - 备份管理、恢复预览、容量统计、保留周期和清理预览；按需加载的编辑器及工具面板。

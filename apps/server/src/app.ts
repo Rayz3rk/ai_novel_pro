@@ -15,7 +15,11 @@ import { registerAiRoutes } from './ai/index.js';
 import { registerStoryRoutes } from './story/index.js';
 import { registerPlanningRoutes } from './planning.js';
 import { loadStorageConfig, privateDirectory as resolvePrivateDirectory, selectStorageDriver, storageState, type StorageConfig } from './storage-config.js';
-import { assertLocalRequest } from './local-request-boundary.js';
+import { assertLocalRequest, boundaryOptionsFromEnv, type RequestBoundaryOptions } from './local-request-boundary.js';
+import { registerAuthRoutes } from './auth.js';
+import { registerAppReleaseRoutes } from './app-release.js';
+import { buildBookExport } from './export-formats.js';
+import { searchWorkspace } from './search.js';
 import { registerCreativeRoutes } from './creative/service.js';
 import { registerAtlasRoutes } from './atlas/index.js';
 
@@ -26,6 +30,8 @@ export interface AppOptions {
   connectionsFile?: string;
   storage?: StorageConfig;
   databaseFile?: string;
+  boundary?: RequestBoundaryOptions;
+  appReleaseDir?: string;
 }
 
 export const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -46,14 +52,18 @@ function downloadName(name: string, extension: string): string {
 }
 
 export function createApp(options: AppOptions = {}): FastifyInstance {
-  const app = Fastify({ logger: options.logger ?? false, bodyLimit: 20 * 1024 * 1024 });
-  app.addHook('onRequest', async (request) => { assertLocalRequest(request); });
+  const trustProxy = process.env.NOVEL_TRUST_PROXY === '1';
+  const app = Fastify({ logger: options.logger ?? false, bodyLimit: 20 * 1024 * 1024, ...(trustProxy ? { trustProxy: true } : {}) });
+  const boundary = options.boundary ?? boundaryOptionsFromEnv();
+  app.addHook('onRequest', async (request) => { assertLocalRequest(request, boundary); });
   const dataDir = options.dataDir ?? process.env.NOVEL_DATA_DIR ?? resolve(projectRoot, 'data');
   const configured = options.storage ? { config: options.storage, configFile: options.databaseFile }
     : (options.dataDir !== undefined && !options.databaseFile) || (process.env.NOVEL_DATA_DIR && !options.databaseFile && !process.env.NOVEL_DATABASE_FILE && !process.env.NOVEL_DATABASE_URL)
       ? { config: { driver: 'sqlite' as const, filename: resolve(dataDir, 'workspace.sqlite') }, configFile: undefined }
       : loadStorageConfig(projectRoot, dataDir, options.databaseFile);
   const store = new Store(dataDir, configured.config);
+  registerAuthRoutes(app, store, { publicAccess: boundary.publicAccess });
+  registerAppReleaseRoutes(app, { directory: options.appReleaseDir ?? process.env.NOVEL_APP_DIR ?? resolve(projectRoot, 'artifacts/app') });
   const story = registerStoryRoutes(app, store);
   const plans = registerPlanningRoutes(app, store);
   const creative = registerCreativeRoutes(app, store);
@@ -184,12 +194,22 @@ export function createApp(options: AppOptions = {}): FastifyInstance {
   app.get('/api/books/:bookId/export', async (request, reply) => {
     const query = validate.object(request.query);
     const format = query.format ?? 'txt';
-    if (format !== 'txt' && format !== 'md') validate.invalid('导出格式只支持 txt 或 md。');
-    const output = store.exportBook(param(request, 'bookId'), format);
+    if (format !== 'txt' && format !== 'md' && format !== 'docx' && format !== 'epub') validate.invalid('导出格式只支持 txt、md、docx 或 epub。');
+    const id = param(request, 'bookId');
+    if (format === 'docx' || format === 'epub') {
+      const book = store.getBook(id);
+      const chapters = store.listChapters(id).map((chapter) => store.getChapter(chapter.id));
+      const output = buildBookExport(book, chapters, format);
+      return reply.header('content-type', output.contentType).header('content-disposition', downloadName(book.title, format)).send(output.buffer);
+    }
+    const output = store.exportBook(id, format);
     return reply.header('content-type', format === 'md' ? 'text/markdown; charset=utf-8' : 'text/plain; charset=utf-8')
       .header('content-disposition', downloadName(output.book.title, format))
       .send(output.text);
   });
+
+  app.get('/api/search', async (request) => searchWorkspace(store, validate.string(validate.object(request.query).q ?? '', '搜索关键词', 80)));
+  app.get('/api/stats/writing', async () => store.writingStats());
 
   app.get('/api/backups', async () => backups.catalog());
   app.post('/api/backups', async (_request, reply) => reply.code(201).send({ backup: backups.create() }));

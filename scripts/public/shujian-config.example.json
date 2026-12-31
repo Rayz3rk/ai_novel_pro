@@ -1,0 +1,9 @@
+{
+  "projectDir": "C:\\path\\to\\ai_novel_pro",
+  "bindHost": "0.0.0.0",
+  "lanIp": "192.168.1.10",
+  "port": 4318,
+  "publicHost": "example.example.com",
+  "publicPort": 43180,
+  "allowedHosts": ["example.example.com", "192.168.1.10"]
+}

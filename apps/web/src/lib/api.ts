@@ -7,6 +7,15 @@ export class ApiError extends Error {
   }
 }
 
+export interface AuthUser { id: string; username: string; createdAt?: string; updatedAt?: string; }
+export interface AuthStatus { authenticated: boolean; user: AuthUser | null; setupRequired: boolean; remoteAccess: boolean; }
+export interface WritingDay { day: string; words: number; }
+export interface WritingStats { today: string; todayWords: number; streakDays: number; weekWords: number; totalWords: number; days: WritingDay[]; }
+export interface SearchBookHit { id: string; title: string; genre: string; premise: string; updatedAt: string; }
+export interface SearchChapterHit { id: string; bookId: string; bookTitle: string; title: string; position: number; snippet: string; archived: boolean; }
+export interface SearchEntryHit { id: string; bookId: string; bookTitle: string; kind: string; kindLabel: string; title: string; snippet: string; status: string; }
+export interface WorkspaceSearchResult { query: string; books: SearchBookHit[]; chapters: SearchChapterHit[]; entries: SearchEntryHit[]; total: number; }
+
 export async function request<T>(path: string, body?: unknown, method = 'GET'): Promise<T> {
   let response: Response;
   try {
@@ -16,8 +25,9 @@ export async function request<T>(path: string, body?: unknown, method = 'GET'): 
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError('暂时无法连接本地服务。未保存的文字仍显示在编辑器中，请保持页面打开并重试。', 'NETWORK_ERROR', 0);
+    throw new ApiError('暂时无法连接书间服务。未保存的文字仍显示在编辑器中，请保持页面打开并重试。', 'NETWORK_ERROR', 0);
   }
+  if (response.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('shujian:unauthorized'));
   if (!response.ok) {
     const failure = await response.json().catch(() => null) as ApiErrorBody | null;
     throw new ApiError(failure?.error?.message ?? `请求失败（${response.status}）`, failure?.error?.code ?? 'REQUEST_FAILED', response.status, failure?.error?.currentVersion);
@@ -26,6 +36,13 @@ export async function request<T>(path: string, body?: unknown, method = 'GET'): 
 }
 
 export const api = {
+  authStatus: () => request<AuthStatus>('/auth/status'),
+  login: (username: string, password: string) => request<{ user: AuthUser }>('/auth/login', { username, password }, 'POST'),
+  register: (username: string, password: string) => request<{ user: AuthUser }>('/auth/register', { username, password }, 'POST'),
+  logout: () => request<{ ok: boolean }>('/auth/logout', {}, 'POST'),
+  changePassword: (currentPassword: string, newPassword: string) => request<{ ok: boolean }>('/auth/password', { currentPassword, newPassword }, 'POST'),
+  writingStats: () => request<WritingStats>('/stats/writing'),
+  search: (query: string) => request<WorkspaceSearchResult>(`/search?q=${encodeURIComponent(query)}`),
   storage: () => request<{ storage: StorageInfo }>('/storage'),
   selectStorage: (driver: StorageInfo['driver']) => request<{ storage: StorageInfo }>('/storage/preference', { driver }, 'PUT'),
   books: () => request<{ books: Book[] }>('/books'),

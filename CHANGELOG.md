@@ -1,3 +1,23 @@
+# 工作目录更新 · 2026-12-31
+
+- 新增账号登录：数据库迁移 v3 增加 `users` 与 `user_sessions`；密码使用 scrypt 加盐哈希，会话 Cookie 为 `HttpOnly; SameSite=Strict`（30 天），登录失败 8 次锁定 10 分钟。
+- 除健康检查、登录接口、App 版本与安装包下载外，所有 `/api/*` 都需要登录；本地模式首次启动可通过界面创建首个账号，公网模式关闭公开注册。
+- 新增登录界面、首次创建账号界面与“我的账号”对话框（修改密码、退出登录）；`401` 会自动回到登录页。
+- 新增账号管理命令：`pnpm account list | create <账号> [密码] | password <账号> [密码]`。
+- 支持公网部署：新增 `HOST`、`NOVEL_PUBLIC_ACCESS`、`NOVEL_ALLOWED_HOSTS`、`NOVEL_TRUST_PROXY` 环境变量；部署脚本与指南位于 `scripts/public/`（`start-shujian-public.bat`、`stop-shujian-public.bat`、`verify-shujian-public.ps1`、`shujian-config.json`）。
+- 新增 Android App（`apps/android`，原生 WebView 壳，Java）：工具栏可检查更新与设置服务器地址；支持文件选择上传、Blob 导出保存到系统下载目录；启动时静默检查更新。
+- 服务端新增 `/api/app/version` 与 `/api/app/download/:file`，读取 `artifacts/app/android.json` 发布清单；`pnpm app:build` 自动构建签名的 release APK、计算 SHA-256 并写入清单，签名密钥保存在项目外 `novel-private/android/`。
+- App 内更新支持下载进度、大小与 SHA-256 校验、未知来源安装授权引导，并通过只读 `ApkProvider` 调起系统安装程序。
+- 冒烟脚本扩展为覆盖登录保护、首次注册、错误密码、退出登录、Host 边界与 App 更新接口，共 22 项检查。
+- 书架体验：桌面端收起次要入口，移动端头部收拢为「更多」菜单与「账号」入口；登录页支持显示/隐藏密码、密码强度提示与忘记密码说明，账号对话框同样显示强度；移动端表单输入使用 16px 字号。
+- 创作者快捷入口：书架新增「继续写作」条，直接打开最近修改的章节；新增写作统计（今日码字、连续创作天数、近 7 天、全书总字数与近 14 天每日趋势，数据表迁移 v4 `writing_daily`）。
+- 全库搜索：`/api/search` 覆盖作品、章节标题/计划/正文、故事资料卡、图谱关系与状态变化；命中章节可直接进入，命中资料打开所属作品。
+- 导出新增 Word（`.docx`）与 EPUB 3（`.epub`），包含标题、小标题、引用、列表与代码块样式；手机 App 可直接保存到系统下载目录。
+- 新增可见连接状态条 `ConnectionBanner`：断网或服务不可达时提示并保留本机草稿，可手动检查连接，恢复后提示已重新连接。
+- `pnpm account` 在服务运行时也可执行：账号命令跳过数据库工作空间锁，PostgreSQL 咨询锁与 SQLite 锁不再阻塞 `list/create/password`；公网服务运行期间可直接重设密码。
+- Android App 1.0.2：顶部显示服务器地址与连接状态（已连接/正在连接/无法连接）；设置中显示当前版本并支持「检测连接」测延迟；恢复前台时静默检查更新（60 秒节流，已选「稍后」的版本不再自动弹出）；页面顶部下拉刷新；加载失败时给出重试按钮与下拉刷新提示。
+- 冒烟脚本扩展为 31 项，新增草稿保存、写作统计、全库搜索、Word/EPUB 解包内容校验、服务运行时账号命令等检查。
+
 # 工作目录更新 · 2026-12-26
 
 - 修复 AI 后台任务异常时可能出现未捕获拒绝导致服务退出的问题；任务结束始终清理运行标记。

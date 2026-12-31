@@ -39,3 +39,8 @@ database.json
 /notes.md
 /task_plan.md
 /AI小说项目调研-2026-10-25.md
+
+# Local public deployment configuration and runtime files
+/scripts/public/shujian-config.json
+/scripts/public/.runtime/
+/scripts/public/logs/

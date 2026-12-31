@@ -14,6 +14,8 @@
     "typecheck": "pnpm -r typecheck",
     "import:legacy": "pnpm --filter @shujian/server exec tsx ../../scripts/import-legacy.ts",
     "db:migrate": "pnpm --filter @shujian/server exec tsx ../../scripts/migrate-storage.ts",
+    "account": "pnpm --filter @shujian/server exec tsx ../../scripts/account.ts",
+    "app:build": "node scripts/build-app.mjs",
     "check": "pnpm typecheck && pnpm build && pnpm smoke",
     "smoke": "node scripts/smoke.mjs",
     "release": "node scripts/build-release.mjs"

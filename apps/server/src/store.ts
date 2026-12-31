@@ -33,6 +33,11 @@ interface RevisionRow {
 }
 
 const now = (): string => new Date().toISOString();
+export interface WritingDay { day: string; words: number }
+export interface WritingStats { today: string; todayWords: number; streakDays: number; weekWords: number; totalWords: number; days: WritingDay[] }
+function localDay(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
 const BOOK_SELECT = `SELECT b.*, COUNT(c.id) AS chapter_count, COALESCE(SUM(c.word_count),0) AS word_count
   FROM books b LEFT JOIN chapters c ON c.book_id=b.id AND c.archived_at IS NULL`;
 const CHAPTER_SELECT = `SELECT c.*, r.title AS final_title, r.outline AS final_outline, r.document AS final_document
@@ -77,10 +82,10 @@ export class Store {
     restoreBook: (entry: BackupBook, newBookId: string, ids: Record<string, string>) => void;
   };
 
-  constructor(dataDir: string, storage: StorageConfig = { driver: 'sqlite', filename: join(dataDir, 'workspace.sqlite') }) {
+  constructor(dataDir: string, storage: StorageConfig = { driver: 'sqlite', filename: join(dataDir, 'workspace.sqlite') }, options: { workspaceLock?: boolean } = {}) {
     mkdirSync(dataDir, { recursive: true });
     if (storage.driver === 'sqlite') mkdirSync(dirname(storage.filename), { recursive: true });
-    this.db = storage.driver === 'postgresql' ? new Postgres(storage.postgres) : new Sqlite(storage.filename);
+    this.db = storage.driver === 'postgresql' ? new Postgres(storage.postgres, options) : new Sqlite(storage.filename, options);
     try {
       if (this.db.kind === 'sqlite') {
         this.db.pragma('journal_mode = WAL'); this.db.pragma('synchronous = FULL');
@@ -201,13 +206,43 @@ export class Store {
       const chapter = this.expected(id, input.expectedVersion);
       const document = withParagraphIds(input.document);
       const text = documentToText(document);
+      const nextCount = countWords(text);
       const result = this.db.prepare(`UPDATE chapters SET title=?,outline=?,document=?,plain_text=?,word_count=?,version=version+1,updated_at=? WHERE id=? AND version=?`).run(
-        input.title, input.outline, JSON.stringify(document), text, countWords(text), now(), id, input.expectedVersion,
+        input.title, input.outline, JSON.stringify(document), text, nextCount, now(), id, input.expectedVersion,
       );
       if (result.changes !== 1) conflict(this.getChapter(id).version);
       this.touchBook(chapter.bookId);
+      const added = nextCount - chapter.wordCount;
+      if (added > 0) this.recordWriting(added);
       return this.getChapter(id);
     })();
+  }
+
+  private recordWriting(words: number): void {
+    const day = localDay(new Date());
+    const time = now();
+    this.db.prepare('INSERT INTO writing_daily(day,words,updated_at) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET words=writing_daily.words+excluded.words, updated_at=excluded.updated_at').run(day, words, time);
+  }
+
+  writingStats(): WritingStats {
+    const today = new Date();
+    const keyForOffset = (offset: number) => localDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset));
+    const rows = this.db.prepare('SELECT day, words FROM writing_daily WHERE day>=? ORDER BY day').all(keyForOffset(400)) as { day: string; words: number | string }[];
+    const byDay = new Map(rows.map((row) => [row.day, Number(row.words)]));
+    const todayKey = keyForOffset(0);
+    const days: WritingDay[] = [];
+    for (let offset = 13; offset >= 0; offset--) {
+      const day = keyForOffset(offset);
+      days.push({ day, words: byDay.get(day) ?? 0 });
+    }
+    const todayWords = byDay.get(todayKey) ?? 0;
+    let streakDays = 0;
+    let cursor = todayWords > 0 ? 0 : 1;
+    while (cursor < 400 && (byDay.get(keyForOffset(cursor)) ?? 0) > 0) { streakDays++; cursor++; }
+    let weekWords = 0;
+    for (let offset = 0; offset < 7; offset++) weekWords += byDay.get(keyForOffset(offset)) ?? 0;
+    const totalRow = this.db.prepare('SELECT COALESCE(SUM(word_count),0) AS total FROM chapters WHERE archived_at IS NULL').get() as { total: number | string };
+    return { today: todayKey, todayWords, streakDays, weekWords, totalWords: Number(totalRow.total ?? 0), days };
   }
 
   private insertRevision(chapter: Chapter, kind: DocumentRevision['kind'], label: string): DocumentRevision {

@@ -1,22 +1,47 @@
 import type { FastifyRequest } from 'fastify';
 import { AppError } from './errors.js';
 
-function rejected(): never {
-  throw new AppError(403, 'LOCAL_REQUEST_REQUIRED', '本地服务只接受书间本机页面的请求，请从本机地址重新打开书间。');
+export interface RequestBoundaryOptions {
+  /** Accept public host names (for tunnel/reverse-proxy deployment) instead of loopback only. API routes still require login. */
+  publicAccess: boolean;
+  /** Optional host allowlist (hostname or host:port); loopback names remain allowed. */
+  allowedHosts: string[];
 }
 
-function authority(value: unknown): URL {
+export function boundaryOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): RequestBoundaryOptions {
+  const flag = (env.NOVEL_PUBLIC_ACCESS ?? '').trim().toLowerCase();
+  const publicAccess = flag === '1' || flag === 'true' || flag === 'yes';
+  const allowedHosts = (env.NOVEL_ALLOWED_HOSTS ?? '').split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean);
+  return { publicAccess, allowedHosts };
+}
+
+function rejected(): never {
+  throw new AppError(403, 'LOCAL_REQUEST_REQUIRED', '服务只接受来自书间页面的请求，请从书间的访问地址重新打开。');
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === 'localhost.' || hostname === '[::1]' || hostname === '::1' || /^127(?:\.\d{1,3}){3}$/.test(hostname);
+}
+
+function authority(value: unknown, options: RequestBoundaryOptions): URL {
   if (typeof value !== 'string' || !value || /[\s\\/@?#]/.test(value)) return rejected();
   let parsed: URL;
   try { parsed = new URL(`http://${value}`); } catch { return rejected(); }
   const hostname = parsed.hostname.toLowerCase();
-  if (hostname !== 'localhost' && hostname !== 'localhost.' && hostname !== '[::1]' && !/^127(?:\.\d{1,3}){3}$/.test(hostname)) return rejected();
+  if (options.publicAccess || options.allowedHosts.length > 0) {
+    if (!isLoopbackHost(hostname) && options.allowedHosts.length > 0) {
+      const host = parsed.host.toLowerCase();
+      if (!options.allowedHosts.includes(hostname) && !options.allowedHosts.includes(host)) return rejected();
+    }
+    return parsed;
+  }
+  if (!isLoopbackHost(hostname)) return rejected();
   return parsed;
 }
 
-/** Stop rebinding/cross-site browser requests before they can read or mutate local state. */
-export function assertLocalRequest(request: FastifyRequest): void {
-  const host = authority(request.headers.host);
+/** Stop rebinding/cross-site browser requests before they can read or mutate workspace state. */
+export function assertLocalRequest(request: FastifyRequest, options: RequestBoundaryOptions = { publicAccess: false, allowedHosts: [] }): void {
+  const host = authority(request.headers.host, options);
   if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
     // Cross-site "simple" requests can omit Origin and Fetch-Metadata; requiring a JSON media type forces a CORS preflight.
     const contentType = request.headers['content-type'];

@@ -18,7 +18,7 @@ export class Postgres implements Database {
   private waiting: Int32Array | null = null;
   private depth = 0;
   private savepoint = 0;
-  constructor(config: PostgresConfig) {
+  constructor(config: PostgresConfig, options: { workspaceLock?: boolean } = {}) {
     const channel = new MessageChannel(); this.port = channel.port1;
     const javascript = new URL('./postgres-worker.js', import.meta.url);
     this.worker = new Worker(existsSync(javascript) ? javascript : new URL('./postgres-worker.ts', import.meta.url), {
@@ -27,7 +27,7 @@ export class Postgres implements Database {
     this.worker.on('error', () => this.fail());
     this.worker.on('exit', () => { if (!this.closed) this.fail(); });
     this.timeout = Math.max(20000, config.statementTimeoutMs + 5000);
-    try { this.request({ operation: 'open', config }); } catch (error) { this.port.close(); void this.worker.terminate(); throw error; }
+    try { this.request({ operation: 'open', config, lock: options.workspaceLock !== false }); } catch (error) { this.port.close(); void this.worker.terminate(); throw error; }
   }
   private fail(): void {
     if (this.closed) return;

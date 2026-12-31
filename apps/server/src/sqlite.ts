@@ -10,8 +10,8 @@ export class Sqlite implements Database {
   private depth = 0;
   private savepoint = 0;
 
-  constructor(filename: string) {
-    this.workspaceLock = filename && filename !== ':memory:' ? new SqliteWorkspaceLock(filename) : undefined;
+  constructor(filename: string, options: { workspaceLock?: boolean } = {}) {
+    this.workspaceLock = filename && filename !== ':memory:' && options.workspaceLock !== false ? new SqliteWorkspaceLock(filename) : undefined;
     try { this.database = new DatabaseSync(filename); }
     catch (error) { this.workspaceLock?.close(); throw error; }
   }

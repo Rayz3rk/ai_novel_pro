@@ -32,6 +32,27 @@ const migrations = [{
 }, {
   version: 2,
   sql: 'ALTER TABLE chapters ADD COLUMN archived_at TEXT; CREATE INDEX chapter_archive ON chapters(book_id,archived_at,position);',
+}, {
+  version: 3,
+  sql: `
+    CREATE TABLE users (
+      id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE user_sessions (
+      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL, expires_at TEXT NOT NULL, last_seen_at TEXT NOT NULL
+    );
+    CREATE INDEX user_sessions_user ON user_sessions(user_id);
+    CREATE INDEX user_sessions_expires ON user_sessions(expires_at);
+  `,
+}, {
+  version: 4,
+  sql: `
+    CREATE TABLE writing_daily (
+      day TEXT PRIMARY KEY, words INTEGER NOT NULL CHECK(words >= 0), updated_at TEXT NOT NULL
+    );
+  `,
 }];
 
 export function migrate(db: Database): void {

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper">#F6F4ED</color>
+    <color name="surface">#FFFEFA</color>
+    <color name="ink">#25382F</color>
+    <color name="muted">#8A8E82</color>
+    <color name="line">#E2E3D9</color>
+    <color name="green">#163C36</color>
+    <color name="ochre">#AB6B4B</color>
+    <color name="cream">#FAF8ED</color>
+    <color name="icon_bg">#163C36</color>
+    <color name="error">#A53636</color>
+</resources>
